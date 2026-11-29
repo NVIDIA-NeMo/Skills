@@ -14,6 +14,7 @@
 
 import logging
 import os
+import posixpath
 from typing import Dict, Optional
 
 import nemo_run as run
@@ -22,6 +23,14 @@ from nemo_skills.pipeline.utils.cluster import get_tunnel
 from nemo_skills.utils import get_logger_name
 
 LOG = logging.getLogger(get_logger_name(__file__))
+
+
+def _relative_to_mount(path: str, mount: str) -> str | None:
+    """Return the suffix under a mount root, or None for an unrelated path."""
+    root = mount.rstrip("/")
+    if path == (root or "/") or path.startswith(root + "/"):
+        return path[len(root) :].lstrip("/")
+    return None
 
 
 def is_mounted_filepath(cluster_config: dict | None, path: str, mounts: Optional[list] = None) -> bool:
@@ -37,10 +46,9 @@ def is_mounted_filepath(cluster_config: dict | None, path: str, mounts: Optional
         bool: Whether the filepath is mounted.
     """
     mounts = mounts or (get_mounts_from_config(cluster_config) + ["/nemo_run/code:/nemo_run/code"])
-    # Find which mount path matches the filepaths prefix
     for mount in mounts:
-        mount_source, mount_dest = mount.split(":")
-        if path.startswith(mount_dest):
+        _, mount_dest = mount.split(":")
+        if _relative_to_mount(path, mount_dest) is not None:
             return True
 
     return False
@@ -182,32 +190,18 @@ def get_mounted_path(cluster_config: dict, path: str):
     if path is None:
         return None
 
-    # Find which mount path matches the filepaths prefix
-    mount_path = None
     for mount in get_mounts_from_config(cluster_config) + ["/nemo_run/code:/nemo_run/code"]:
         mount_source, mount_dest = mount.split(":")
-        mount_source = mount_source.rstrip("/")
-        if path.startswith(mount_source):
-            mount_path = mount
-            break
-
-        elif path.startswith(mount_dest):
-            # already mounted, return immediately
+        relative = _relative_to_mount(path, mount_source)
+        if relative is not None:
+            return posixpath.join(mount_dest, relative)
+        if _relative_to_mount(path, mount_dest) is not None:
             return path
 
-    if mount_path is None:
-        raise ValueError(
-            f"Could not find a mount path for the file path `{path}`. Check cluster config. Below paths are mounted: \n"
-            f"{cluster_config['mounts']}"
-        )
-
-    # replace the mount destination inside the filepath with the mount source
-    mount_source, mount_dest = mount_path.split(":")
-    # append the rest of the path to the mount destination
-    relative = path[len(mount_source) :].lstrip("/")
-    filepath = os.path.join(mount_dest, relative)
-
-    return filepath
+    raise ValueError(
+        f"Could not find a mount path for the file path `{path}`. Check cluster config. Below paths are mounted: \n"
+        f"{cluster_config['mounts']}"
+    )
 
 
 def get_unmounted_path(cluster_config: dict, path: str):
@@ -231,31 +225,19 @@ def get_unmounted_path(cluster_config: dict, path: str):
     if path is None:
         return None
 
-    # Find which mount path matches the filepaths prefix
-    mount_path = None
-    for mount in get_mounts_from_config(cluster_config) + ["/nemo_run/code:/nemo_run/code"]:
+    mounts = get_mounts_from_config(cluster_config) + ["/nemo_run/code:/nemo_run/code"]
+    for mount in mounts:
         mount_source, mount_dest = mount.split(":")
-        if path.startswith(mount_dest):
-            mount_path = mount
-            break
-
-        elif path.startswith(mount_source):
-            # already mounted, return immediately
+        relative = _relative_to_mount(path, mount_dest)
+        if relative is not None:
+            return posixpath.join(mount_source, relative) if relative else mount_source
+        if _relative_to_mount(path, mount_source) is not None:
             return path
 
-    if mount_path is None:
-        raise ValueError(
-            f"Could not find a mount path for the file path `{path}`. Check cluster config. Below paths are mounted: \n"
-            f"{cluster_config['mounts'] + ['/nemo_run/code:/nemo_run/code']}"
-        )
-
-    # replace the mount destination inside the filepath with the mount source
-    mount_source, mount_dest = mount_path.split(":")
-
-    # append the rest of the path to the mount source
-    filepath = mount_source + path[len(mount_dest) :]  # replace the mount destination with the mount source
-
-    return filepath
+    raise ValueError(
+        f"Could not find a mount path for the file path `{path}`. Check cluster config. Below paths are mounted: \n"
+        f"{mounts}"
+    )
 
 
 def add_mount_path(mount_source: str, mount_dest: str, cluster_config):
