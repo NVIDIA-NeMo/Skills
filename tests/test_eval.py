@@ -158,7 +158,7 @@ def test_resolve_child_sbatch_kwargs_inherits_or_overrides():
     assert eval_pipeline._resolve_child_sbatch_kwargs(parent, '{"segment": 1}') == {"segment": 1}
 
 
-def _patch_eval_for_sbatch_tests(monkeypatch, benchmark_args):
+def _patch_eval_cluster(monkeypatch, benchmarks):
     cluster_config = {"executor": "slurm", "containers": {"nemo-skills": "nemo-skills-container"}}
 
     monkeypatch.setattr(eval_pipeline.pipeline_utils, "get_cluster_config", lambda *args, **kwargs: cluster_config)
@@ -175,7 +175,7 @@ def _patch_eval_for_sbatch_tests(monkeypatch, benchmark_args):
     )
     monkeypatch.setattr(eval_pipeline.pipeline_utils, "get_exp", lambda *args, **kwargs: FakeExp())
     monkeypatch.setattr(eval_pipeline.pipeline_utils, "run_exp", lambda *args, **kwargs: None)
-    monkeypatch.setattr(eval_pipeline, "prepare_eval_commands", lambda **kwargs: ({"gsm8k": benchmark_args()}, []))
+    monkeypatch.setattr(eval_pipeline, "prepare_eval_commands", lambda **kwargs: (benchmarks, []))
 
 
 @pytest.mark.parametrize(
@@ -205,7 +205,7 @@ def test_eval_summarize_sbatch_kwargs_and_account(
             metrics_type="math",
         )
 
-    _patch_eval_for_sbatch_tests(monkeypatch, benchmark_args)
+    _patch_eval_cluster(monkeypatch, {"gsm8k": benchmark_args()})
     captured = []
 
     def fake_add_task(*args, **kwargs):
@@ -249,7 +249,7 @@ def test_eval_judge_sbatch_kwargs_override(monkeypatch, tmp_path):
             metrics_type="math",
         )
 
-    _patch_eval_for_sbatch_tests(monkeypatch, benchmark_args)
+    _patch_eval_cluster(monkeypatch, {"gsm8k": benchmark_args()})
     captured = {}
 
     def fake_generate(**kwargs):
@@ -275,6 +275,44 @@ def test_eval_judge_sbatch_kwargs_override(monkeypatch, tmp_path):
 
     assert captured["account"] == "acct"
     assert captured["sbatch_kwargs"] == {"segment": 1}
+
+
+@pytest.mark.parametrize("use_cli_judge", [False, True])
+def test_eval_keeps_custom_judge_local_to_its_benchmark(monkeypatch, tmp_path, use_cli_judge):
+    subsets = ["closed_form", "open_ended", "instruction_following"]
+    for subset in subsets:
+        data_file = tmp_path / "mmau-pro" / subset / "test.jsonl"
+        data_file.parent.mkdir(parents=True)
+        data_file.touch()
+
+    benchmarks = eval_utils.add_default_args({"executor": "none"}, "mmau-pro", "test", str(tmp_path), use_cli_judge)
+    _patch_eval_cluster(monkeypatch, {bench.name: bench for bench in benchmarks})
+    routes = []
+
+    def record_judge(kind):
+        def record(*, benchmark, **kwargs):
+            routes.append((benchmark, kind))
+
+        return record
+
+    monkeypatch.setattr("nemo_skills.pipeline.judges.nvembed_judge.create_judge_tasks", record_judge("nvembed"))
+    monkeypatch.setattr(eval_pipeline, "_create_llm_judge_tasks", record_judge("llm"))
+    eval_pipeline.eval(
+        ctx=SimpleNamespace(args=[]),
+        cluster="test-cluster",
+        output_dir=str(tmp_path),
+        benchmarks="mmau-pro",
+        model="model",
+        server_type="openai",
+        server_address="http://server",
+        judge_step_fn=record_judge("cli") if use_cli_judge else None,
+        auto_summarize_results=False,
+    )
+
+    expected = [("mmau-pro.closed_form", "nvembed"), ("mmau-pro.open_ended", "cli" if use_cli_judge else "llm")]
+    if use_cli_judge:
+        expected.append(("mmau-pro.instruction_following", "cli"))
+    assert routes == expected
 
 
 @pytest.mark.timeout(300)
