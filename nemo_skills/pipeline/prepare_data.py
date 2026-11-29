@@ -19,6 +19,7 @@ import shlex
 from typing import List
 
 import typer
+from torchx.specs.api import AppState
 
 from nemo_skills.dataset.prepare import parse_prepare_cli_arguments
 from nemo_skills.dataset.utils import (
@@ -242,7 +243,7 @@ def prepare_data(
 
     sbatch_kwargs = parse_kwargs(sbatch_kwargs, exclusive=exclusive, qos=qos, time_min=time_min)
 
-    return _run_cmd(
+    experiment = _run_cmd(
         ctx=ctx,
         cluster=cluster_config,
         command=command,
@@ -265,6 +266,13 @@ def prepare_data(
         skip_hf_home_check=skip_hf_home_check,
         sbatch_kwargs=sbatch_kwargs,
     )
+    if cluster_config["executor"] in {"none", "local"}:
+        if not experiment.jobs:
+            raise RuntimeError("Dataset preparation did not launch a local job.")
+        for job in experiment.jobs:
+            if job.state != AppState.SUCCEEDED:
+                raise RuntimeError(f"Dataset preparation job {job.id} ended with {job.state}.")
+    return experiment
 
 
 if __name__ == "__main__":
