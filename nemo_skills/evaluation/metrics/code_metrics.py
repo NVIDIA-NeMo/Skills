@@ -46,11 +46,17 @@ class LiveCodeBenchMetrics(BaseMetrics):
 
 class SweBenchMetrics(BaseMetrics):
     def _get_score_dict(self, prediction: dict) -> dict[str, bool | int | float]:
-        return {
-            "issues_resolved": prediction["swe-bench-metrics"]["resolved"],
-            "no_patch": not prediction["swe-bench-metrics"]["patch_exists"],
-            "patch_cant_apply": not prediction["swe-bench-metrics"]["patch_successfully_applied"],
+        metrics = prediction["swe-bench-metrics"]
+        score_dict = {
+            "issues_resolved": metrics["resolved"],
+            "no_patch": not metrics["patch_exists"],
+            "patch_cant_apply": not metrics["patch_successfully_applied"],
         }
+        # only reported by SWE-rebench-V2
+        for key in ("f2p_pass_ratio", "p2p_pass_ratio"):
+            if key in metrics:
+                score_dict[key] = metrics[key]
+        return score_dict
 
     def get_incorrect_sample(self, prediction: dict) -> dict:
         return {"swe-bench-metrics": {"resolved": False, "patch_exists": True, "patch_successfully_applied": True}}
@@ -105,7 +111,12 @@ class DeepSweMetrics(BaseMetrics):
         return {
             "issues_resolved": metrics.get("resolved") is True,
             "no_patch": metrics.get("patch_exists") is False,
-            "patch_cant_apply": metrics.get("patch_successfully_applied") is False,
+            "patch_cant_apply": (
+                metrics.get("patch_successfully_applied") is False
+                and metrics.get("verifier_crashed") is not True
+                and metrics.get("patch_exists") is not False
+            ),
+            "verifier_crashed": metrics.get("verifier_crashed") is True,
             "reward": float(metrics.get("reward") or 0.0),
             "f2p": float(metrics.get("f2p") or 0.0),
             "p2p": float(metrics.get("p2p") or 0.0),
@@ -118,6 +129,7 @@ class DeepSweMetrics(BaseMetrics):
                 "resolved": False,
                 "patch_exists": True,
                 "patch_successfully_applied": True,
+                "verifier_crashed": False,
                 "reward": 0,
                 "f2p": 0.0,
                 "p2p": 0.0,

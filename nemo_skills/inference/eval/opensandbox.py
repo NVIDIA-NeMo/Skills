@@ -317,18 +317,27 @@ class OpenSandboxExecutor:
         proxy_host,
         block_network,
         stage_eval_harness=True,
+        stage_eval_input=True,
     ) -> str:
         if mode == "agent" and agent_framework in {"gold_patch", "model_patch"}:
             raise RuntimeError(
                 f"{agent_framework} does not run an agent sandbox; use OpenSandbox only for evaluation."
             )
 
-        image = data_point.get("docker_image")
+        # DeepSWE uses the published task image with pinned tests uploaded at
+        # runtime. Ignore synthetic verifier tags in previously prepared rows.
+        use_verifier_image = (
+            mode == "eval"
+            and data_point.get("dataset_name") != "datacurve/deep-swe"
+            and data_point.get("verifier_docker_image")
+        )
+        image_key = "verifier_docker_image" if use_verifier_image else "docker_image"
+        image = data_point.get(image_key)
         if not image:
-            raise RuntimeError("OpenSandbox requires a docker_image in each dataset row.")
+            raise RuntimeError(f"OpenSandbox requires a {image_key} in each dataset row.")
         image = image.removeprefix("docker://")
         if image.startswith("/") or image.endswith(".sif") or "://" in image:
-            raise RuntimeError("OpenSandbox requires docker_image to be an OCI image reference.")
+            raise RuntimeError(f"OpenSandbox requires {image_key} to be an OCI image reference.")
         image = await self._resolve_image(image)
         timeout = min(timeout, self.command_timeout_s)
         logs_dir = output_dir / "opensandbox_logs"
@@ -438,14 +447,14 @@ class OpenSandboxExecutor:
                     else:
                         raise RuntimeError(f"OpenSandbox extra input does not exist or is unsupported: {source}")
 
-                if mode == "eval":
+                if mode == "eval" and stage_eval_input:
                     # Mounts the input dataset row for this instance. Used during evaluation.
                     # DO NOT do this in agent mode, to prevent the agent from accessing privileged info e.g. gold patches.
                     await self._run(sandbox, "mkdir -p /input_mount", 60, log_file)
                     await sandbox.files.write_file(
                         f"/input_mount/{input_file.name}", json.dumps(data_point) + "\n", mode=644
                     )
-                else:
+                elif mode == "agent":
                     # Run pre_commands and copy the repo to /testbed if needed.
                     pre_commands = rewrite_legacy_git_cleanup(data_point.get("pre_commands", "").strip())
                     repo_setup_commands = []

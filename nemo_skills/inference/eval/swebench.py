@@ -125,6 +125,26 @@ def _build_musl_node_runtime_command() -> str:
     )
 
 
+def build_task_env_activation_command() -> str:
+    """Shell snippet that puts the task's Python environment first on PATH.
+
+    The image's default PATH resolves a bare ``python`` to the base conda interpreter, which lacks the task's
+    dependencies. Agents that run commands in a plain non-interactive shell (OpenCode) therefore need the
+    environment on PATH explicitly, since ``conda activate`` does not persist into the agent's tool subshells.
+    Handles /opt/miniconda3/envs/testbed (SWE-bench, SWE-Gym, SWE-rebench) and /testbed/.venv (R2E-Gym).
+    Always exits 0, so it is safe in an ``&&`` chain on images with neither environment.
+    """
+    return (
+        "if [ -d /opt/miniconda3/envs/testbed ]; then "
+        "    export PATH=/opt/miniconda3/envs/testbed/bin:$PATH && "
+        "    export CONDA_PREFIX=/opt/miniconda3/envs/testbed CONDA_DEFAULT_ENV=testbed; "
+        "elif [ -x /testbed/.venv/bin/python ]; then "
+        "    export PATH=/testbed/.venv/bin:$PATH && "
+        "    export VIRTUAL_ENV=/testbed/.venv; "
+        "fi"
+    )
+
+
 def build_opencode_install_command(version: str) -> str:
     """Build an OpenCode installer for glibc and Alpine/musl task containers."""
     version = shlex.quote(version)
@@ -451,6 +471,26 @@ def build_clean_patch_commands(patch_path: str) -> tuple[str, str]:
     return setup, collect
 
 
+def build_committed_patch_commands(
+    base_commit: str,
+    patch_path: str,
+    *,
+    repo_dir: str = "/testbed",
+) -> tuple[str, str]:
+    """Build commands that collect only commits after the benchmark base commit.
+
+    DeepSWE v1.1 uses this contract in its Harbor ``[[verifier.collect]]`` hook.
+    The setup is intentionally a no-op: unlike working-tree collection, the
+    benchmark base commit is immutable and uncommitted changes must be ignored.
+    """
+    collect = (
+        f"(cd {shlex.quote(repo_dir)} && "
+        f"git -c safe.directory={shlex.quote(repo_dir)} diff --binary "
+        f"{shlex.quote(base_commit)} HEAD >{shlex.quote(patch_path)})"
+    )
+    return "true", collect
+
+
 def build_opencode_config(
     agent_config: dict,
     api_base: str,
@@ -720,6 +760,15 @@ class SweBenchGenerationConfig:
 
     wait_for_sandbox: bool = False  # sandbox isn't used in this module
 
+    def __post_init__(self):
+        if self.extra_instructions is None:
+            if self.agent_task == SupportedAgentTasks.issue_resolution:
+                self.extra_instructions = ["solution-originality", "no-test-edits"]
+            elif self.agent_task == SupportedAgentTasks.rubric_generation:
+                self.extra_instructions = ["rubric-independence"]
+            elif self.agent_task == SupportedAgentTasks.verification:
+                self.extra_instructions = ["review-independence"]
+
 
 cs = hydra.core.config_store.ConfigStore.instance()
 cs.store(name="base_swebench_generation_config", node=SweBenchGenerationConfig)
@@ -820,14 +869,6 @@ class SweBenchGenerationTask(GenerationTask):
             except OSError:
                 LOG.warning("Could not resolve server host %s, passing it through unchanged", host)
             self.api_base = f"http://{host}:{self.cfg.server.port}/v1"
-
-        if self.cfg.extra_instructions is None:
-            if self.cfg.agent_task == SupportedAgentTasks.issue_resolution:
-                self.cfg.extra_instructions = ["solution-originality", "no-test-edits"]
-            elif self.cfg.agent_task == SupportedAgentTasks.rubric_generation:
-                self.cfg.extra_instructions = ["rubric-independence"]
-            elif self.cfg.agent_task == SupportedAgentTasks.verification:
-                self.cfg.extra_instructions = ["review-independence"]
 
         # Add SWE-Zero instruction for OpenCode and Claude Code.
         # For other harnesses we replace the agent_config entirely. See e.g. _run_openhands below.
@@ -1246,6 +1287,7 @@ class SweBenchGenerationTask(GenerationTask):
                     SupportedDatasetTypes.swe_bench_pro,
                     SupportedDatasetTypes.swe_rebench_v2,
                 },
+                stage_eval_input=self.cfg.dataset_type != SupportedDatasetTypes.deep_swe,
             )
 
         mounts = self._get_apptainer_mounts(mode, data_point) + list(extra_mounts)
@@ -1496,23 +1538,49 @@ class SweBenchGenerationTask(GenerationTask):
             f"Supported frameworks: {', '.join(f.value for f in SupportedAgentFrameworks)}."
         )
 
-    def _get_extra_instructions(self) -> str:
+    @staticmethod
+    def _uses_committed_patch_collection(data_point: dict) -> bool:
+        """Whether this row follows the DeepSWE v1.1 committed-patch contract."""
+        return data_point.get("patch_collection") == "base_commit_to_head"
+
+    def _build_agent_patch_commands(self, data_point: dict, patch_path: str) -> tuple[str, str]:
+        if self._uses_committed_patch_collection(data_point):
+            return build_committed_patch_commands(data_point["base_commit"], patch_path)
+        return build_clean_patch_commands(patch_path)
+
+    def _get_extra_instructions(self, data_point: dict) -> str:
         """Load and concatenate the prompts selected via extra_instructions."""
+        extra_instructions = self.cfg.extra_instructions.copy()
+
+        # Add instruction to commit changes if the benchmark requires it.
+        # For mini-swe-agent, we replace the agent_config entirely. See _run_mini_swe_agent below.
+        if (
+            self._uses_committed_patch_collection(data_point)
+            and self.cfg.agent_framework != SupportedAgentFrameworks.mini_swe_agent
+            and "commit-changes" not in extra_instructions
+        ):
+            extra_instructions.append("commit-changes")
+
         prompts = []
-        for prompt_config in self.cfg.extra_instructions:
+        for prompt_config in extra_instructions:
             if "/" not in prompt_config:
                 prompt_config = f"eval/swe-bench/common/{prompt_config}"
             with open(get_config_path(prompt_config, config_extension="md"), "r") as f:
                 prompts.append(f.read().strip())
+
         return "\n\n".join(prompts)
 
     def _get_terminal_error_metrics(self, error: Exception) -> dict:
         """Return fail-closed metrics for an agent rollout that raised."""
-        return {
+        metrics = {
             "resolved": False,
             "patch_exists": False,
             "patch_successfully_applied": False,
         }
+        if self.cfg.dataset_type == SupportedDatasetTypes.swe_rebench_v2:
+            metrics["f2p_pass_ratio"] = 0.0
+            metrics["p2p_pass_ratio"] = 0.0
+        return metrics
 
     def get_error_output(self, error: Exception, data_point: dict) -> dict:
         """Persist a stable SWE-bench row when one instance fails terminally."""
@@ -1551,7 +1619,7 @@ class SweBenchGenerationTask(GenerationTask):
             instance_template = swe_agent_config["agent"]["templates"]["instance_template"]
         except (KeyError, TypeError) as error:
             raise ValueError("SWE-agent config must define agent.templates.instance_template.") from error
-        instance_template = append_extra_instructions(instance_template, self._get_extra_instructions())
+        instance_template = append_extra_instructions(instance_template, self._get_extra_instructions(data_point))
 
         completion_kwargs = {
             openai_param: getattr(self.cfg.inference, ns_param)
@@ -1570,8 +1638,13 @@ class SweBenchGenerationTask(GenerationTask):
             extra_fields["language"] = data_point["language"]
 
         problem_statement = self._get_agent_problem_statement(data_point)
+        committed_patch_path = f"/trajectories_mount/trajectories/{data_point['instance_id']}.model.patch"
 
         def build_swe_agent_command(api_base):
+            committed_patch_collect = ""
+            if self._uses_committed_patch_collection(data_point):
+                _, patch_collect = self._build_agent_patch_commands(data_point, committed_patch_path)
+                committed_patch_collect = f" && {patch_collect}"
             return (
                 # copy installed repo & uv dir from /root_mount
                 "cp -r /root_mount/SWE-agent /root && "
@@ -1597,6 +1670,7 @@ class SweBenchGenerationTask(GenerationTask):
                 f"    --output_dir trajectories/root/{data_point['instance_id']} && "
                 # move trajectories to the mounted directory
                 f"cp -r trajectories /trajectories_mount/"
+                f"{committed_patch_collect}"
             )
 
         # Execute SWE-agent command
@@ -1618,6 +1692,9 @@ class SweBenchGenerationTask(GenerationTask):
 
         with open(pred_file, "r") as f:
             trajectory_dict = json.loads(f.read().strip())
+        if self._uses_committed_patch_collection(data_point):
+            host_patch = self.output_dir / "trajectories" / f"{data_point['instance_id']}.model.patch"
+            trajectory_dict["model_patch"] = host_patch.read_text()
 
         # need to rename .pred to .jsonl
         pred_jsonl_file = pred_file.replace(".pred", ".jsonl")
@@ -1635,17 +1712,26 @@ class SweBenchGenerationTask(GenerationTask):
         Runs mini-swe-agent on one instance.
         Returns the absolute (not mounted) path to a .jsonl file in the SWE-bench evaluation format.
         """
-        if self.cfg.agent_config is None:
+        is_issue_resolution = self.cfg.agent_task == SupportedAgentTasks.issue_resolution
+        uses_committed_patch = is_issue_resolution and self._uses_committed_patch_collection(data_point)
+
+        # Agentic verifier tasks, SWE-Zero, and benchmarks with committed patch collection use their own default configs.
+        agent_config = self.cfg.agent_config
+        if agent_config is None:
             if self.cfg.agent_task == SupportedAgentTasks.rubric_generation:
-                self.cfg.agent_config = "eval/swe-bench/mini-swe-agent/rubric-generation"
+                agent_config = "eval/swe-bench/mini-swe-agent/rubric-generation"
             elif self.cfg.agent_task == SupportedAgentTasks.verification and self.cfg.verifier_sees_traj:
-                self.cfg.agent_config = "eval/swe-bench/mini-swe-agent/verification-traj"
+                agent_config = "eval/swe-bench/mini-swe-agent/verification-traj"
             elif self.cfg.agent_task == SupportedAgentTasks.verification:
-                self.cfg.agent_config = "eval/swe-bench/mini-swe-agent/verification"
+                agent_config = "eval/swe-bench/mini-swe-agent/verification"
             elif self.cfg.swe_zero_container is not None:
-                self.cfg.agent_config = "eval/swe-bench/mini-swe-agent/swe-zero"
+                if uses_committed_patch:
+                    raise ValueError("swe-zero + committed patch collection + mini-swe-agent is not supported")
+                agent_config = "eval/swe-bench/mini-swe-agent/swe-zero"
+            elif uses_committed_patch:
+                agent_config = "eval/deep-swe/mini-swe-agent/swebench"
             else:
-                self.cfg.agent_config = "eval/swe-bench/mini-swe-agent/swebench"
+                agent_config = "eval/swe-bench/mini-swe-agent/swebench"
 
         completion_kwargs = {
             openai_param: getattr(self.cfg.inference, ns_param)
@@ -1658,7 +1744,7 @@ class SweBenchGenerationTask(GenerationTask):
         if "reasoning_effort" in completion_kwargs:
             completion_kwargs["allowed_openai_params"] = ["reasoning_effort"]
 
-        base_config_path = get_config_path(self.cfg.agent_config)
+        base_config_path = get_config_path(agent_config)
         with open(base_config_path, "r") as f:
             full_config = yaml.safe_load(f)
 
@@ -1688,7 +1774,7 @@ class SweBenchGenerationTask(GenerationTask):
             raise ValueError("mini-SWE-agent config must define agent.instance_template.")
         full_config["agent"]["instance_template"] = append_extra_instructions(
             full_config["agent"]["instance_template"],
-            self._get_extra_instructions(),
+            self._get_extra_instructions(data_point),
         )
         full_config["agent"]["step_limit"] = self.cfg.agent_max_turns
 
@@ -1707,6 +1793,17 @@ class SweBenchGenerationTask(GenerationTask):
 
         host_config_path = self.scratch_dir / f"mini_swe_agent_config_{instance_id}.yaml"
         container_config_path = "/mini_swe_agent_config.yaml"
+        committed_patch_path = f"/trajectories_mount/trajectories/{instance_id}.model.patch"
+        agent_timeout_sec = (
+            int(data_point["agent_timeout_sec"])
+            if is_issue_resolution
+            and getattr(self.cfg, "use_agent_timeouts", False)
+            and data_point.get("agent_timeout_sec")
+            else None
+        )
+        if agent_timeout_sec is not None and agent_timeout_sec <= 0:
+            raise ValueError(f"agent_timeout_sec must be positive for {instance_id}.")
+
         extra_mounts = [(host_config_path, container_config_path, True)]
 
         if self.cfg.verifier_sees_traj:
@@ -1739,22 +1836,72 @@ class SweBenchGenerationTask(GenerationTask):
             full_config["model"]["model_kwargs"]["api_base"] = api_base
             self._write_scratch_artifact(host_config_path, yaml.dump(full_config))
 
-            return (
+            setup = (
                 "cp -r /root_mount/mini-swe-agent /root && "
                 "cp -r /root_mount/uv /root && "
                 f"{forwarder_command}"
+                # Put the task env on PATH so the agent's local shell commands use it, not the base conda python.
+                # The agent itself is launched via its absolute venv path, so it is unaffected.
+                f"{build_task_env_activation_command()} && "
                 "cd /root/mini-swe-agent && "
                 "export MSWEA_CONFIGURED=true && "
                 f"export MSWEA_MINI_CONFIG_PATH={container_config_path} && "
-                "export MSWEA_MODEL_RETRY_STOP_AFTER_ATTEMPT=3 && "
-                f"/root/mini-swe-agent/venv/bin/python -m minisweagent.run.mini "
+                "export MSWEA_MODEL_RETRY_STOP_AFTER_ATTEMPT=3"
+            )
+            agent_command = (
+                "/root/mini-swe-agent/venv/bin/python -m minisweagent.run.mini "
                 f"--config {container_config_path} "
                 f"--model hosted_vllm/{self.cfg.server.model} "
                 f"{task_arg} "
                 f"--output trajectories/{instance_id}.traj.json "
                 f"--yolo "
-                f"--exit-immediately && "
-                "mkdir -p /trajectories_mount/trajectories && cp -r trajectories/* /trajectories_mount/trajectories/"
+                "--exit-immediately"
+            )
+            if agent_timeout_sec is None:
+                committed_patch_collect = ""
+                if uses_committed_patch:
+                    _, patch_collect = self._build_agent_patch_commands(data_point, committed_patch_path)
+                    committed_patch_collect = f"mkdir -p /trajectories_mount/trajectories && {patch_collect} && "
+                return (
+                    f"{setup} && {agent_command} && "
+                    "mkdir -p /trajectories_mount/trajectories && "
+                    f"{committed_patch_collect}"
+                    "cp -r trajectories/* /trajectories_mount/trajectories/"
+                )
+
+            # Harbor's timeout is enforced inside the task container so the shell can still
+            # capture and return the working-tree patch before the outer sandbox is torn down.
+            mounted_trajectory = f"/trajectories_mount/trajectories/{instance_id}.traj.json"
+            native_trajectory = f"/root/mini-swe-agent/trajectories/{instance_id}.traj.json"
+            partial_patch = committed_patch_path if uses_committed_patch else f"/tmp/{instance_id}.model.patch"
+            patch_setup, patch_collect = self._build_agent_patch_commands(data_point, partial_patch)
+            fallback_script = (
+                "import json, os; "
+                "from pathlib import Path; "
+                "patch = Path(os.environ['PATCH_PATH']).read_text(); "
+                "output = Path(os.environ['OUTPUT_PATH']); "
+                "output.write_text(json.dumps({'info': {'submission': patch, "
+                "'agent_exit_code': int(os.environ['AGENT_EXIT_CODE'])}}))"
+            )
+            return (
+                "cd /testbed && "
+                f"{patch_setup} && "
+                f"{setup} && "
+                "{ set +e; "
+                f"timeout -k 30s {agent_timeout_sec}s {agent_command}; "
+                "AGENT_EXIT_CODE=$?; "
+                "set -e; "
+                "cd /testbed && "
+                f"mkdir -p {shlex.quote(str(Path(mounted_trajectory).parent))} && "
+                f"{patch_collect} && "
+                f'if [ "$AGENT_EXIT_CODE" -eq 0 ] && [ -s {shlex.quote(native_trajectory)} ]; then '
+                f"cp {shlex.quote(native_trajectory)} {shlex.quote(mounted_trajectory)}; "
+                "else "
+                f"PATCH_PATH={shlex.quote(partial_patch)} "
+                f"OUTPUT_PATH={shlex.quote(mounted_trajectory)} "
+                'AGENT_EXIT_CODE="$AGENT_EXIT_CODE" '
+                f"/root/mini-swe-agent/venv/bin/python -c {shlex.quote(fallback_script)}; "
+                "fi; }"
             )
 
         search_path = os.path.join(self.output_dir, "trajectories", f"{instance_id}.traj.json")
@@ -1790,6 +1937,9 @@ class SweBenchGenerationTask(GenerationTask):
             )
             with open(pred_file, "r") as f:
                 trajectory_dict = json.loads(f.read().strip())
+            if uses_committed_patch:
+                host_patch = self.output_dir / "trajectories" / f"{instance_id}.model.patch"
+                trajectory_dict.setdefault("info", {})["submission"] = host_patch.read_text()
 
         pred_jsonl_file = pred_file.replace(".traj.json", ".jsonl")
         with open(pred_jsonl_file, "w") as f:
@@ -1820,7 +1970,7 @@ class SweBenchGenerationTask(GenerationTask):
 
         with open(get_config_path(self.cfg.agent_config, config_extension="toml"), "r") as f:
             config = tomlkit.parse(f.read())
-        extra_instructions = self._get_extra_instructions()
+        extra_instructions = self._get_extra_instructions(data_point)
 
         config["llm"]["model"] |= {
             "model": self.cfg.server.model,
@@ -1886,10 +2036,15 @@ class SweBenchGenerationTask(GenerationTask):
         instruction_template_setup += (
             f"printf '\\n%s\\n' {shlex.quote(extra_instructions)} | tee -a {' '.join(prompt_files)} >/dev/null && "
         )
+        committed_patch_path = f"/trajectories_mount/trajectories/{data_point['instance_id']}/committed.model.patch"
 
         def build_openhands_command(api_base):
             config["llm"]["model"]["base_url"] = api_base
             config_str = tomlkit.dumps(config)
+            committed_patch_collect = ""
+            if self._uses_committed_patch_collection(data_point):
+                _, patch_collect = self._build_agent_patch_commands(data_point, committed_patch_path)
+                committed_patch_collect = f" && {patch_collect}"
             return (
                 # make sure /workspace isn't mounted as a safety precaution
                 # (mounting it in the nemo-skills cluster config is ok, just not inside of apptainer specifically)
@@ -1931,6 +2086,7 @@ class SweBenchGenerationTask(GenerationTask):
                 # move outputs to the mounted directory
                 f"mkdir -p /trajectories_mount/trajectories/{data_point['instance_id']} && "
                 f"cp -r evaluation/evaluation_outputs/outputs/*/*/*/* /trajectories_mount/trajectories/{data_point['instance_id']}"
+                f"{committed_patch_collect}"
             )
 
         # Execute OpenHands command
@@ -1945,7 +2101,11 @@ class SweBenchGenerationTask(GenerationTask):
         with open(out_file, "r") as f:
             out_dict = json.loads(f.read().strip())
 
-        patch = out_dict["test_result"]["git_patch"]
+        if self._uses_committed_patch_collection(data_point):
+            patch_path = self.output_dir / "trajectories" / data_point["instance_id"] / "committed.model.patch"
+            patch = patch_path.read_text()
+        else:
+            patch = out_dict["test_result"]["git_patch"]
         if not patch:
             patch = None
         elif not patch.endswith("\n"):
@@ -2020,7 +2180,7 @@ class SweBenchGenerationTask(GenerationTask):
 
         with open(get_config_path(self.cfg.agent_config, config_extension="json"), "r") as f:
             agent_config = json.load(f)
-        extra_instructions = self._get_extra_instructions()
+        extra_instructions = self._get_extra_instructions(data_point)
 
         output_token_max = (
             self.cfg.inference.tokens_to_generate
@@ -2062,8 +2222,10 @@ class SweBenchGenerationTask(GenerationTask):
                 tokens_to_generate=output_token_max,
             )
             config_json = json.dumps(opencode_config)
-            patch_setup, patch_collect = build_clean_patch_commands(f"{trajectory_dir}/model.patch")
+            patch_setup, patch_collect = self._build_agent_patch_commands(data_point, f"{trajectory_dir}/model.patch")
             return (
+                # Activate the task env first so the opencode/node dirs added below stay ahead of it on PATH.
+                f"{build_task_env_activation_command()} && "
                 "export PATH=/root_mount/opencode/bin:/root_mount/node/bin:$PATH && "
                 "if [ -f /root_mount/opencode/.musl ]; then "
                 '    case "$(uname -m)" in '
@@ -2168,7 +2330,7 @@ class SweBenchGenerationTask(GenerationTask):
 
         with open(get_config_path(self.cfg.agent_config, config_extension="json"), "r") as f:
             agent_config = json.load(f)
-        extra_instructions = self._get_extra_instructions()
+        extra_instructions = self._get_extra_instructions(data_point)
 
         served_model_name = self.cfg.claude_code_model or self.cfg.server.model
         claude_model_name = served_model_name.replace("/", "__")
@@ -2194,8 +2356,10 @@ class SweBenchGenerationTask(GenerationTask):
                 disable_thinking=disable_thinking,
             )
             settings_json = json.dumps(settings)
-            patch_setup, patch_collect = build_clean_patch_commands(f"{trajectory_dir}/model.patch")
+            patch_setup, patch_collect = self._build_agent_patch_commands(data_point, f"{trajectory_dir}/model.patch")
             return (
+                # Activate the task env first so the claude-code/node dirs added below stay ahead of it on PATH.
+                f"{build_task_env_activation_command()} && "
                 "export PATH=/root_mount/claude-code/bin:/root_mount/node/bin:$PATH && "
                 "export HOME=/root && "
                 "mkdir -p /root/.claude && "
@@ -2362,6 +2526,24 @@ class SweBenchGenerationTask(GenerationTask):
         out_file.write_text(json.dumps(output))
         return str(out_file)
 
+    @staticmethod
+    def _add_test_pass_ratios(report, data_point):
+        """Add f2p_pass_ratio / p2p_pass_ratio to a SWE-rebench-V2 report.
+
+        The harness reports the F2P tests that passed (from_fail_to_pass) and the P2P tests that
+        regressed (failed_from_pass_to_pass). Instances without an applied patch get 0.0 for both.
+        """
+        f2p_total = len(data_point.get("FAIL_TO_PASS") or [])
+        p2p_total = len(data_point.get("PASS_TO_PASS") or [])
+        if report.get("patch_exists") is not True or report.get("patch_successfully_applied") is not True:
+            report["f2p_pass_ratio"] = 0.0
+            report["p2p_pass_ratio"] = 0.0
+            return
+        f2p_passed = len(report.get("from_fail_to_pass") or [])
+        p2p_failed = len(report.get("failed_from_pass_to_pass") or [])
+        report["f2p_pass_ratio"] = min(f2p_passed / f2p_total, 1.0) if f2p_total else 1.0
+        report["p2p_pass_ratio"] = max(1.0 - p2p_failed / p2p_total, 0.0) if p2p_total else 1.0
+
     async def process_single_datapoint(self, data_point, data, prompt_format=None):
         """Will do all necessary generations to get a single answer for the data point."""
 
@@ -2479,6 +2661,9 @@ class SweBenchGenerationTask(GenerationTask):
             if report_file is not None:
                 with open(report_file, "r") as f:
                     report_json = json.loads(f.read().strip())
+
+        if self.cfg.dataset_type == SupportedDatasetTypes.swe_rebench_v2:
+            self._add_test_pass_ratios(report_json[data_point["instance_id"]], data_point)
 
         output_dict = {
             "swe-bench-metrics": report_json[data_point["instance_id"]],

@@ -434,6 +434,12 @@ all you need to do is replace `openhands` with `swe_agent` in the command above.
 
 DeepSWE is a Harbor-format coding-agent benchmark (113 long-horizon tasks). It reuses the SWE-bench agent logic for generation and scores each task with its Harbor verifier (`tests/test.sh` + `grader.py` + F2P/P2P in `tests/config.json`).
 
+NeMo-Skills targets DeepSWE v1.1 current main, pinned at
+`0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea`. DeepSWE v1.0 is not compatible:
+it uses different images and an in-place scalar verifier rather than v1.1's committed patch,
+separate verifier environment, and structured reward. Existing v1.0 data, images, and results
+must not be reused or compared directly with v1.1 runs.
+
 DeepSWE uses mostly the same logic as regular SWE-bench, so most of the [SWE-bench docs](#swe-bench) apply to it as well.
 The differences are described below.
 
@@ -444,20 +450,24 @@ DeepSWE requires a Harbor-style tasks folder to operate, so the data needs to be
 ```bash
 ns prepare_data deep-swe \
   --cluster=<CLUSTER> \
-  --data_dir=/workspace/ns-data \
-  --container_formatter "/swe-bench-images/deepswe/{instance_id}.sif"
+  --data_dir=/workspace/ns-data
 ```
 
 This clones [datacurve-ai/deep-swe](https://github.com/datacurve-ai/deep-swe) temporarily to
 build the dataset, writes `default.jsonl`, materializes Harbor task dirs under
 `/workspace/ns-data/deep-swe/tasks/`, then deletes the temporary checkout. The pipeline exports
-`NEMO_SKILLS_DATA_DIR` from `--data_dir` for the preparation process. Note that this does not download the `.sif` images
-themselves, for instructions on that see the SWE-bench docs above.
+`NEMO_SKILLS_DATA_DIR` from `--data_dir` for the preparation process. Each generated row retains
+the official v1.1 `docker_image`; no separate verifier image tag is generated. OpenSandbox starts
+a fresh copy of that image for grading and uploads the pinned task `tests/` directory to `/tests`
+along with the submitted patch. This reproduces the upstream verifier Dockerfile without a build
+or registry push. Tests are never uploaded to agent sandboxes. Previously prepared synthetic
+`verifier_docker_image` fields are ignored for DeepSWE; the matching `tasks/` tree must be present
+next to the input JSONL. DeepSWE does not generate or consume
+`container_formatter`/Apptainer `.sif` paths.
 
 Useful options:
 
-- `--container_formatter` placeholders: `{instance_id}`, `{task_id}`, `{docker_image}`, `{docker_image_tag}`, `{ext_id}`
-- `--repo_url` / `--repo_commit` — override the DeepSWE Harbor git source
+- `--repo_url` / `--repo_commit` — override the pinned DeepSWE Harbor source/revision
 - `--setup` — output split name (default: `default`)
 
 #### Evaluation
@@ -467,16 +477,32 @@ ns eval --cluster=<CLUSTER> --benchmarks=deep-swe \
   --data_dir=/workspace/ns-data \
   --model=... --server_type=vllm --server_gpus=8 \
   --output_dir=/path/out \
+  ++execution_backend=opensandbox \
   ++agent_framework=mini_swe_agent
 ```
 
-Note that `--data_dir` is required, same as for data preparation. For `++agent_framework`, prefer `mini_swe_agent`, `swe_agent` or `opencode`; OpenHands expects a SWE-bench-shaped local dataset and may not work out of the box on DeepSWE rows. All other regular SWE-bench options are supported. Additionally, there are some DeepSWE-specific options:
-- **++tasks_dir:** custom path to the Harbor tasks root on the cluster. This is used to run tests. Defaults to `{data_dir}/deep-swe/tasks`, which is the expected path after standard data preparation.
-- **++use_agent_timeouts:** if enabled, limit the agent trajectory duration to the timeout embedded in each task. This is disabled by default since trajectory duration is heavily dependent on the hardware setup when hosting LLMs locally.
-- **++use_verifier_timeouts:** if enabled, limit the verifier (evaluation) duration to the timeout embedded in each task. Disabled by default.
+Note that `--data_dir` is required, same as for data preparation. OpenSandbox is the only supported
+execution backend for DeepSWE and is selected by default; configuring Apptainer fails early.
+Set the required OpenSandbox credentials as described above.
+
+DeepSWE v1.1 grades only
+committed work: interactive frameworks collect `git diff --binary <base_commit> HEAD` after the
+agent exits, matching Harbor's `[[verifier.collect]]` hook. Uncommitted changes are deliberately
+excluded. The agent prompt therefore asks the model to commit its final solution: mini-SWE-agent
+uses the dedicated `eval/deep-swe/mini-swe-agent/swebench` config by default, and other frameworks
+get the `commit-changes` prompt appended to `++extra_instructions` automatically. If you pass a
+custom `++agent_config` for mini-SWE-agent, it must include equivalent instructions.
+`gold_patch` and `model_patch` remain explicit replay/testing modes.
+
+For `++agent_framework`, prefer `mini_swe_agent`, `swe_agent`, `opencode`, or `claude_code`;
+OpenHands expects a SWE-bench-shaped local dataset and may not work out of the box on DeepSWE rows.
+All other regular SWE-bench options are supported. Additionally, there are some DeepSWE-specific options:
+- **++use_agent_timeouts:** limit the agent trajectory to the task's v1.1 timeout (10,800 seconds). Enabled by default.
+- **++use_verifier_timeouts:** limit grading to the task's verifier timeout (1,800 seconds). Enabled by default.
 
 Metrics read Harbor `reward.json` (`resolved` / `reward` / `f2p` / `p2p` / `partial`).
-Verifier crashes that only write the DeepSWE `reward.txt=-1` sentinel are counted as unresolved / not successfully applied.
+Verifier crashes that write `reward.txt=-1`, omit a reward, or produce malformed reward JSON are
+reported separately from patch-application failures.
 
 ### senior-swe-bench
 
@@ -656,8 +682,8 @@ ns prepare_data swe-bench-pro-v2 \
     --data_dir=<DATA_DIR>
 ```
 
-This creates `default.alpine.jsonl`, `default.ubuntu.jsonl`, `hard.alpine.jsonl`, and `hard.ubuntu.jsonl`. As with
-V1, run Alpine and Ubuntu subsets separately. Pass `--container_formatter` when using locally converted SIF images.
+This creates `default.alpine.jsonl`, `default.ubuntu.jsonl`, `hard.alpine.jsonl`, and `hard.ubuntu.jsonl`. Pass
+`--container_formatter` when using locally converted SIF images.
 
 Evaluation follows the official locked protocol:
 
@@ -670,16 +696,24 @@ Evaluation follows the official locked protocol:
 ns eval \
     --cluster=<CLUSTER_NAME> \
     --data_dir=<DATA_DIR> \
+    --main_container=<PATH_TO_UBUNTU_NS_CONTAINER> \
+    --alpine_container=<PATH_TO_ALPINE_NS_CONTAINER> \
     --model=<MODEL> \
     --server_type=vllm \
     --server_gpus=8 \
     --benchmarks=swe-bench-pro-v2 \
-    --split=default.ubuntu \
+    --split=default.ubuntu,default.alpine \
     --output_dir=<OUTPUT_DIR>
 ```
 
-Use `--split=hard.ubuntu` or `hard.alpine` for HARD-51. The default locked networking mode requires mini-SWE-agent
-with the Apptainer backend, or mini-SWE-agent with OpenSandbox:
+NeMo-Skills allocates chunks proportionally between the subsets, uses the corresponding Ubuntu or Alpine
+NeMo-Skills client container, and merges the outputs before computing one set of metrics. Use
+`--split=hard.ubuntu,hard.alpine` to evaluate all of HARD-51 in the same way. For the default set,
+`--split=default.ubuntu,default.alpine` may be omitted; both subsets are selected automatically.
+
+The default locked networking mode requires mini-SWE-agent with the Apptainer backend, or mini-SWE-agent with
+OpenSandbox. With OpenSandbox, both subsets can share the regular NeMo-Skills coordinator container, so
+`--main_container` and `--alpine_container` are not needed:
 
 ```bash
 ns eval \
@@ -689,7 +723,7 @@ ns eval \
     --server_type=vllm \
     --server_gpus=8 \
     --benchmarks=swe-bench-pro-v2 \
-    --split=default.ubuntu \
+    --split=default.ubuntu,default.alpine \
     --output_dir=<OUTPUT_DIR> \
     ++execution_backend=opensandbox
 ```

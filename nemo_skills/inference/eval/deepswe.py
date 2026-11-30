@@ -29,7 +29,7 @@ from pathlib import Path
 
 import hydra
 
-from nemo_skills.inference.eval.harbor_utils import load_verifier_reward, resolve_tests_dir
+from nemo_skills.inference.eval.harbor_utils import load_verifier_reward
 from nemo_skills.inference.eval.swebench import (
     SweBenchGenerationConfig,
     SweBenchGenerationTask,
@@ -43,13 +43,22 @@ LOG = logging.getLogger(get_logger_name(__file__))
 _load_verifier_reward = load_verifier_reward
 
 
-def _resolve_tests_dir(data_point: dict, eval_config: dict | None = None, *, tasks_dir: str | None = None):
-    """Module-level tests-dir resolver (used by unit tests)."""
-    return resolve_tests_dir(
-        data_point,
-        eval_config,
-        tasks_dir=tasks_dir,
-        benchmark_name="deep-swe",
+def build_verifier_command(instance_id: str) -> str:
+    """Build the DeepSWE v1.1 Harbor verifier command."""
+    out_dir = f"/trajectories_mount/eval-outputs/{instance_id}"
+    return (
+        "mkdir -p /logs/artifacts /logs/verifier && "
+        "cp /patch_mount/model.patch /logs/artifacts/model.patch && "
+        "export TESTS_DIR=/tests && "
+        "export VERIFIER_DIR=/logs/verifier && "
+        "export APP_DIR=/app && "
+        "export ARTIFACTS_DIR=/logs/artifacts && "
+        "cd /app && "
+        "bash /tests/test.sh; "
+        f"mkdir -p {out_dir} && "
+        f"cp -r /logs/verifier/. {out_dir}/ && "
+        # DeepSWE's crash sentinel may produce reward.txt=-1 instead of reward.json.
+        f"if [ -f {out_dir}/reward.json ] || [ -f {out_dir}/reward.txt ]; then touch {out_dir}/.eval_done; fi"
     )
 
 
@@ -73,10 +82,6 @@ class DeepSweGenerationConfig(SweBenchGenerationConfig):
     # Whether to apply timeouts on the agent and verifier (evaluation stage) if they are set in the data point.
     use_agent_timeouts: bool = False
     use_verifier_timeouts: bool = False
-
-    # Custom path to the Harbor tasks root (contains <instance_id>/tests/).
-    # Defaults to <data_dir>/deep-swe/tasks.
-    tasks_dir: str | None = None
 
 
 cs = hydra.core.config_store.ConfigStore.instance()
@@ -109,6 +114,7 @@ def parse_deepswe_reward(reward: dict | None, *, patch_exists: bool) -> dict:
             "f2p": 0.0,
             "p2p": 0.0,
             "partial": 0.0,
+            "verifier_crashed": True,
         }
 
     apply_failed = bool(reward.get("apply_failed"))
@@ -151,6 +157,14 @@ def parse_deepswe_reward(reward: dict | None, *, patch_exists: bool) -> dict:
 class DeepSweGenerationTask(SweBenchGenerationTask):
     """SWE-bench agents for generation; Harbor ``tests/test.sh`` for grading."""
 
+    def __init__(self, cfg: DeepSweGenerationConfig):
+        if cfg.execution_backend != "opensandbox":
+            raise ValueError(
+                "DeepSWE v1.1 requires ++execution_backend=opensandbox; "
+                "Apptainer container_formatter images are not supported."
+            )
+        super().__init__(cfg)
+
     async def _execute_container_command(
         self,
         data_point,
@@ -170,16 +184,13 @@ class DeepSweGenerationTask(SweBenchGenerationTask):
             self, data_point, command, expected_file_pattern, mode, timeout, extra_apptainer_args, extra_mounts
         )
 
-    def _resolve_tests_dir(self, data_point: dict) -> Path:
-        return resolve_tests_dir(
-            data_point,
-            self.cfg.eval_config,
-            tasks_dir=self.cfg.tasks_dir,
-            benchmark_name="deep-swe",
-        )
-
     async def _run_deepswe_verifier(self, data_point, model_patch: str) -> dict:
         """Apply model.patch in a pristine task image and run tests/test.sh."""
+        tests_dir = Path(self.cfg.input_file).parent / "tasks" / data_point["instance_id"] / "tests"
+        for filename in ("test.sh", "grader.py", "config.json", "test.patch"):
+            if not (tests_dir / filename).is_file():
+                raise FileNotFoundError(f"Missing pinned DeepSWE verifier file: {tests_dir / filename}")
+
         patches_dir = self.output_dir / "patches"
         patches_dir.mkdir(parents=True, exist_ok=True)
         patch_path = patches_dir / f"{data_point['instance_id']}.patch"
@@ -192,31 +203,18 @@ class DeepSweGenerationTask(SweBenchGenerationTask):
             shutil.rmtree(eval_out)
         eval_out.mkdir(parents=True, exist_ok=True)
 
+        # Reproduce tests/Dockerfile without building an image: upload the pinned
+        # tests only to a fresh verifier sandbox, never to the agent sandbox.
         extra_mounts = [
-            (self._resolve_tests_dir(data_point), "/tests", True),
             (patch_path, "/patch_mount/model.patch", True),
+            (tests_dir, "/tests", True),
         ]
         extra_apptainer_args = ""
         if self.cfg.execution_backend == "apptainer" and data_point["instance_id"] in NETWORK_ISOLATED_VERIFIER_TASKS:
             # On OpenSandbox, containers never share the same network namespace, so there is no need to isolate.
             extra_apptainer_args = " --net --network none "
 
-        out_dir = f"/trajectories_mount/eval-outputs/{data_point['instance_id']}"
-        verifier_cmd = (
-            "mkdir -p /logs/artifacts /logs/verifier && "
-            "cp /patch_mount/model.patch /logs/artifacts/model.patch && "
-            "export TESTS_DIR=/tests && "
-            "export VERIFIER_DIR=/logs/verifier && "
-            "export APP_DIR=/app && "
-            "export ARTIFACTS_DIR=/logs/artifacts && "
-            "cd /app && "
-            "bash /tests/test.sh; "
-            f"mkdir -p {out_dir} && "
-            f"cp -r /logs/verifier/. {out_dir}/ && "
-            # Create an .eval_done marker to indicate that the evaluation was completed (used as search_path below).
-            # DeepSWE crash sentinel only writes reward.txt=-1, so accept either reward.json or reward.txt existing.
-            f"if [ -f {out_dir}/reward.json ] || [ -f {out_dir}/reward.txt ]; then touch {out_dir}/.eval_done; fi"
-        )
+        verifier_cmd = build_verifier_command(data_point["instance_id"])
 
         search_path = str(eval_out / ".eval_done")
         try:

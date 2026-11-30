@@ -21,9 +21,11 @@ from nemo_skills.inference.eval.swebench import (
     SweBenchGenerationTask,
     append_extra_instructions,
     build_clean_patch_commands,
+    build_committed_patch_commands,
     build_direct_agent_user_prompt,
     build_opencode_config,
     build_opencode_install_command,
+    build_task_env_activation_command,
 )
 
 
@@ -37,6 +39,7 @@ def test_clean_patch_commands_exclude_preexisting_worktree_changes(tmp_path):
     _run(["git", "init"], repo)
     _run(["git", "config", "user.email", "test@example.com"], repo)
     _run(["git", "config", "user.name", "Test"], repo)
+    _run(["git", "config", "commit.gpgsign", "false"], repo)
     (repo / "tracked.py").write_text("before\n")
     (repo / "environment.lock").write_text("original\n")
     _run(["git", "add", "tracked.py", "environment.lock"], repo)
@@ -60,6 +63,61 @@ def test_clean_patch_commands_exclude_preexisting_worktree_changes(tmp_path):
     assert "environment.lock" not in patch
     assert "go.tar.gz" not in patch
     assert _run(["git", "diff", "--cached", "--quiet"], repo).returncode == 0
+
+
+def test_committed_patch_commands_exclude_uncommitted_changes(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _run(["git", "init"], repo)
+    _run(["git", "config", "user.email", "test@example.com"], repo)
+    _run(["git", "config", "user.name", "Test"], repo)
+    _run(["git", "config", "commit.gpgsign", "false"], repo)
+    (repo / "tracked.py").write_text("before\n")
+    _run(["git", "add", "tracked.py"], repo)
+    _run(["git", "commit", "-m", "initial"], repo)
+    base_commit = _run(["git", "rev-parse", "HEAD"], repo).stdout.strip()
+
+    (repo / "tracked.py").write_text("committed\n")
+    (repo / "binary.bin").write_bytes(b"\x00\x01\x02")
+    _run(["git", "add", "tracked.py", "binary.bin"], repo)
+    _run(["git", "commit", "-m", "solution"], repo)
+    (repo / "uncommitted.py").write_text("must not be graded\n")
+
+    patch_path = tmp_path / "model.patch"
+    setup, collect = build_committed_patch_commands(
+        base_commit,
+        str(patch_path),
+        repo_dir=str(repo),
+    )
+    subprocess.run(
+        f"{setup} && {collect}",
+        check=True,
+        executable="/bin/bash",
+        shell=True,
+    )
+
+    patch = patch_path.read_text()
+    assert "tracked.py" in patch
+    assert "binary.bin" in patch
+    assert "GIT binary patch" in patch
+    assert "uncommitted.py" not in patch
+
+
+def test_deepswe_rows_select_committed_collection_without_changing_swebench():
+    task = object.__new__(SweBenchGenerationTask)
+    committed_setup, committed_collect = task._build_agent_patch_commands(
+        {
+            "base_commit": "abc123",
+            "patch_collection": "base_commit_to_head",
+        },
+        "/tmp/committed.patch",
+    )
+    clean_setup, clean_collect = task._build_agent_patch_commands({}, "/tmp/working.patch")
+
+    assert committed_setup == "true"
+    assert "diff --binary abc123 HEAD" in committed_collect
+    assert "PATCH_START_COMMIT" in clean_setup
+    assert "git diff --binary --cached" in clean_collect
 
 
 def test_build_opencode_config_points_at_local_openai_server():
@@ -174,9 +232,44 @@ def test_extra_instructions_concatenates_prompts_in_order():
     task = object.__new__(SweBenchGenerationTask)
     task.cfg = SimpleNamespace(extra_instructions=["no-test-edits", "eval/swe-bench/common/solution-originality"])
 
-    prompt = task._get_extra_instructions()
+    prompt = task._get_extra_instructions({})
 
     assert prompt.index("Test and Patch Integrity") < prompt.index("Solution Originality")
 
     task.cfg.extra_instructions = []
-    assert task._get_extra_instructions() == ""
+    assert task._get_extra_instructions({}) == ""
+
+
+def _resolved_python(tmp_path, existing_dirs):
+    """Run the activation snippet against a fake filesystem and return which python wins on PATH."""
+    root = tmp_path / "fake"
+    for d in existing_dirs:
+        (root / d.lstrip("/") / "bin").mkdir(parents=True)
+        (root / d.lstrip("/") / "bin" / "python").write_text("#!/bin/sh\n")
+        (root / d.lstrip("/") / "bin" / "python").chmod(0o755)
+    command = build_task_env_activation_command().replace("/opt/miniconda3", str(root / "opt/miniconda3"))
+    command = command.replace("/testbed/.venv", str(root / "testbed/.venv"))
+    out = subprocess.run(
+        f'export PATH=/usr/bin:/bin && {command} && echo "$(command -v python)"',
+        shell=True,
+        executable="/bin/bash",
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return out.stdout.strip().replace(str(root), "")
+
+
+def test_task_env_activation_prefers_conda_testbed(tmp_path):
+    assert _resolved_python(tmp_path, ["/opt/miniconda3/envs/testbed", "/testbed/.venv"]) == (
+        "/opt/miniconda3/envs/testbed/bin/python"
+    )
+
+
+def test_task_env_activation_falls_back_to_venv(tmp_path):
+    assert _resolved_python(tmp_path, ["/testbed/.venv"]) == "/testbed/.venv/bin/python"
+
+
+def test_task_env_activation_is_noop_without_env(tmp_path):
+    # Must still succeed so it does not break the && chain on images with no task env.
+    assert _resolved_python(tmp_path, []) in ("", "/usr/bin/python", "/bin/python")
