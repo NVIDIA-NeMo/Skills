@@ -47,5 +47,9 @@ def test_withdrawn_answer_is_not_scored(tmp_path):
     assert _predicted(tmp_path, generation) == "A"
 
 
+def test_any_amount_of_whitespace_before_the_letter(tmp_path):
+    assert _predicted(tmp_path, "First pass.\nAnswer: A\nThat was wrong.\nAnswer:     C") == "C"
+
+
 def test_words_after_answer_are_not_letters(tmp_path):
     assert _predicted(tmp_path, "Reasoning.\nAnswer: Cannot be determined") is None

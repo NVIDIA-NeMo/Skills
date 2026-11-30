@@ -99,7 +99,9 @@ def eval_mcq(cfg):
         if parsed_letter is None:
             # the letter may be wrapped after the colon ("Answer: **C**", "Answer: (C)", "Answer: `C`"); if such a
             # final line were not matched, an earlier "Answer: X" the model withdrew would be scored instead
-            match = re.findall(r"(?i)[\*\_]{0,2}Answer[\*\_]{0,2}\s*:[\s\*\_\(\[`]{0,4}([A-Z])(?![a-zA-Z0-9])", text)
+            match = re.findall(
+                r"(?i)[\*\_]{0,2}Answer[\*\_]{0,2}\s*:[\s\*\_\(\[`]{0,4}\s*([A-Z])(?![a-zA-Z0-9])", text
+            )
             if match:
                 parsed_letter = match[-1].strip().upper()
 
