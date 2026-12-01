@@ -81,9 +81,19 @@ class MathMetrics(BaseMetrics):
 
         return correctness_dict
 
-    def is_correct_judgement(self, judgement: str) -> bool:
-        """Check if the judgement is correct."""
-        return is_correct_judgement(judgement)
+    def is_correct_judgement(self, judgement: str, return_none: bool = False) -> bool | None:
+        """Check if the judgement is correct (None with return_none=True when no verdict can be read)."""
+        return is_correct_judgement(judgement, return_none=return_none)
+
+    def reset(self):
+        super().reset()
+        self.judge_unparsed = 0
+
+    def update_common_metrics(self, agg_dict):
+        super().update_common_metrics(agg_dict)
+        if self.judge_unparsed:
+            # Judge replies, across all generations, with no readable verdict; judge_correct counts them as wrong.
+            agg_dict["judge_unparsed"] = self.judge_unparsed
 
     def get_incorrect_sample(self, prediction: dict) -> dict:
         prediction = prediction.copy()
@@ -102,6 +112,17 @@ class MathMetrics(BaseMetrics):
                 The content of the file is benchmark specific.
         """
         super().update(predictions)
+        unparsed = sum(
+            "judgement" in pred and self.is_correct_judgement(pred["judgement"], return_none=True) is None
+            for pred in predictions
+        )
+        if unparsed:
+            LOG.warning(
+                "%d of %d judge replies have no readable verdict and are counted as wrong (judge_unparsed).",
+                unparsed,
+                len(predictions),
+            )
+            self.judge_unparsed += unparsed
         predicted_answers = [pred[self.answer_key] for pred in predictions]
         self._compute_pass_at_k(predictions=predictions, predicted_answers=predicted_answers)
         self._compute_majority_at_k(predictions=predictions, predicted_answers=predicted_answers)
@@ -142,6 +163,7 @@ class MathMetrics(BaseMetrics):
             "avg_tokens": as_int,
             "gen_seconds": as_int,
             "judge_correct": as_percentage,
+            "judge_unparsed": as_int,
             "symbolic_correct": as_percentage,
         }
         if self.compute_no_answer:
