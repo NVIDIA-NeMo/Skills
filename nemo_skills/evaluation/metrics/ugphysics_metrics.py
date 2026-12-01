@@ -27,16 +27,22 @@ class UGPhysicsMetrics(MathMetrics):
         self.answer_key = answer_key
 
     def is_correct_judgement(self, judgement: str, return_none: bool = False) -> bool:
-        """Parse UGPhysics judgement that returns TRUE or FALSE in ## Equivalence Judgement section."""
+        """Parse UGPhysics judgement that returns TRUE or FALSE in ## Equivalence Judgement section.
+
+        The section header is read in any markdown style ("## ...", "#...", "**...**", "...:"),
+        with the verdict on the same line or the next one, and the last such verdict wins.
+        Without a header, only a TRUE or FALSE standing on a line of its own counts, so a
+        "true" or "false" in the justification's prose is not read as the verdict.
+        """
         if judgement:
             # Look for the Equivalence Judgement section
-            equiv_match = re.search(r"##\s*Equivalence\s*Judgement\s*\n\s*(TRUE|FALSE)", judgement, re.IGNORECASE)
-            if equiv_match:
-                return equiv_match.group(1).upper() == "TRUE"
-            # Fallback: look for standalone TRUE/FALSE (case-insensitive), use last match
-            true_false_matches = list(re.finditer(r"\b(TRUE|FALSE)\b", judgement, re.IGNORECASE))
-            if true_false_matches:
-                return true_false_matches[-1].group(1).upper() == "TRUE"
+            equiv_matches = re.findall(r"Equivalence\s*Judge?ment\W*(TRUE|FALSE)\b", judgement, re.IGNORECASE)
+            if equiv_matches:
+                return equiv_matches[-1].upper() == "TRUE"
+            # Fallback: a TRUE or FALSE alone on its line (optionally bold or bracketed), use last match
+            line_matches = re.findall(r"^[\s*_\[(]*(TRUE|FALSE)[\s*_\])\.]*$", judgement, re.IGNORECASE | re.MULTILINE)
+            if line_matches:
+                return line_matches[-1].upper() == "TRUE"
 
         # improper judgement format, so have to judge as false
         return None if return_none else False
