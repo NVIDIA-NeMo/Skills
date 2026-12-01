@@ -27,13 +27,15 @@ class PhysicsMetrics(MathMetrics):
         self.answer_key = answer_key
 
     def is_correct_judgement(self, judgement: str, return_none: bool = False) -> bool:
-        """Parse physics judgement that returns [Correct] or [Incorrect]."""
+        """Parse physics judgement that returns [Correct] or [Incorrect].
+
+        The last [Correct] or [Incorrect] token is the verdict: the judge may name both while it reasons
+        ("an answer of 3 would be [Correct], but ... [Incorrect]") before it gives its final one.
+        """
         if judgement:
-            # Look for [Correct] or [Incorrect] patterns (case insensitive)
-            if re.search(r"\[correct\]", judgement, re.IGNORECASE):
-                return True
-            elif re.search(r"\[incorrect\]", judgement, re.IGNORECASE):
-                return False
+            verdicts = re.findall(r"\[(correct|incorrect)\]", judgement, re.IGNORECASE)
+            if verdicts:
+                return verdicts[-1].lower() == "correct"
 
         # improper judgement format, so have to judge as false
         return None if return_none else False
