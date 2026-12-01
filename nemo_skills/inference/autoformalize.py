@@ -42,6 +42,25 @@ from .generate import GenerationTask, GenerationTaskConfig
 
 LOG = logging.getLogger(get_logger_name(__file__))
 
+
+def judge_says_same(judge_result: str, exact_match: bool) -> bool:
+    """Read the backtranslation judge's verdict.
+
+    The judge prompt asks for "True" alone when the two problems are the same and for an
+    explanation when they differ. In exact mode the reply must be "true". Otherwise a
+    reasoning block and markdown around the verdict are allowed, but the verdict has to be
+    the last line of the reply: an explanation of a difference often contains the word
+    ("only true for n > 1", "untrue for x = 0") and is not a match.
+    """
+    if exact_match:
+        return judge_result.lower().strip() == "true"
+    text = judge_result.rsplit("</think>", 1)[-1]
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return False
+    return lines[-1].strip("*_`.:!\"' ").lower() == "true"
+
+
 reasoning_effort_list = ["low", "medium", "high"]
 
 
@@ -191,12 +210,8 @@ class AutoformalizeTask(GenerationTask):
                     judge_result = await self._judge_backtranslation(backtranslation_result, data_point)
                     results_dict["judge_result"] = judge_result
                     if judge_result is not None:
-                        if self.cfg.judge_exact_match:
-                            if "true" == judge_result.lower().strip():
-                                results_dict["passed_compile_judge"] = True
-                        else:
-                            if "true" in judge_result.lower().strip():
-                                results_dict["passed_compile_judge"] = True
+                        if judge_says_same(judge_result, self.cfg.judge_exact_match):
+                            results_dict["passed_compile_judge"] = True
                     else:
                         LOG.warning("Judge failed but code compiled successfully")
                         results_dict["passed_compile_judge"] = False
