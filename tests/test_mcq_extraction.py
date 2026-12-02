@@ -53,3 +53,18 @@ def test_any_amount_of_whitespace_before_the_letter(tmp_path):
 
 def test_words_after_answer_are_not_letters(tmp_path):
     assert _predicted(tmp_path, "Reasoning.\nAnswer: Cannot be determined") is None
+
+
+@pytest.mark.parametrize(
+    "generation",
+    [
+        "Reasoning.\nAnswer: (A common misconception is that C is correct.)",
+        "Reasoning.\nAnswer: [A list of reasons follows]",
+    ],
+)
+def test_opened_delimiter_must_close_around_the_letter(tmp_path, generation):
+    assert _predicted(tmp_path, generation) is None
+
+
+def test_bold_around_a_parenthesized_letter(tmp_path):
+    assert _predicted(tmp_path, "Reasoning.\nAnswer: **(C)**") == "C"
