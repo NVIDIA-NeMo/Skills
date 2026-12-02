@@ -102,7 +102,7 @@ def eval_mcq(cfg):
             # a letter opened with "(", "[" or "`" must be closed the same way, so "Answer: (A common ..." is not A
             match = re.findall(
                 r"(?i)[\*\_]{0,2}Answer[\*\_]{0,2}\s*:[\s\*\_]{0,4}\s*"
-                r"(?:\(([A-Z])\)|\[([A-Z])\]|`([A-Z])`|([A-Z])(?![a-zA-Z0-9]))",
+                r"(?:\(([A-Z])\)|\[([A-Z])\]|`([A-Z])`|([A-Z]))(?![a-zA-Z0-9])",
                 text,
             )
             if match:

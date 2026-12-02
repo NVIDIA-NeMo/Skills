@@ -60,6 +60,7 @@ def test_words_after_answer_are_not_letters(tmp_path):
     [
         "Reasoning.\nAnswer: (A common misconception is that C is correct.)",
         "Reasoning.\nAnswer: [A list of reasons follows]",
+        "Reasoning.\nAnswer: (C)annot be determined",
     ],
 )
 def test_opened_delimiter_must_close_around_the_letter(tmp_path, generation):
