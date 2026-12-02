@@ -34,6 +34,12 @@ from nemo_skills.evaluation.metrics.ugphysics_metrics import UGPhysicsMetrics
             '## Equivalence Judgement\nFALSE\n\n## Justification\nThe phrase "Equivalence Judgement: TRUE" would be incorrect.',
             False,
         ),
+        # the header words split across lines in the justification are not a section
+        ("Equivalence Judgement: FALSE\n\nJustification:\nEquivalence\nJudgement: TRUE would be incorrect.", False),
+        # closing emphasis after the verdict, and CRLF line endings
+        ("__Equivalence Judgement__: __TRUE__\n\nSame value.", True),
+        ("Equivalence Judgement: TRUEish\n\nFALSE", False),
+        ("Equivalence Judgement: TRUE\r\nEquivalence Judgement:\r\nFALSE\r\n", False),
         # a revised verdict: the last one wins
         ("## Equivalence Judgement\nTRUE\n\nOn reflection:\n## Equivalence Judgement\nFALSE", False),
         # no header: a verdict alone on its line still counts, prose does not

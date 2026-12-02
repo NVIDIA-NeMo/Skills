@@ -35,10 +35,11 @@ class UGPhysicsMetrics(MathMetrics):
         "true" or "false" in the justification's prose is not read as the verdict.
         """
         if judgement:
-            # The Equivalence Judgement header must start its line, so the phrase quoted inside
-            # the justification is not read as a section; the verdict sits on the same line or the next
+            # The Equivalence Judgement header must start its line and keep both words on it, so the
+            # phrase quoted inside the justification is not read as a section; the verdict sits on the
+            # same line or the next (LF or CRLF), and may close with emphasis such as "__TRUE__"
             equiv_matches = re.findall(
-                r"^[ \t#*_>]*Equivalence\s*Judge?ment[ \t*_:\]]*(?:\n[ \t*_\[(]*)?(TRUE|FALSE)\b",
+                r"^[ \t#*_>]*Equivalence[ \t]*Judge?ment[ \t*_:\]]*(?:\r?\n[ \t*_\[(]*)?(TRUE|FALSE)(?![A-Za-z0-9])",
                 judgement,
                 re.IGNORECASE | re.MULTILINE,
             )
