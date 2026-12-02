@@ -28,6 +28,12 @@ from nemo_skills.evaluation.metrics.ugphysics_metrics import UGPhysicsMetrics
         ("**Equivalence Judgement**: FALSE\n\nThis would be true for an ideal gas only.", False),
         ("### Equivalence Judgment\n**TRUE**\n\nA false sign convention is not involved.", True),
         ("Equivalence Judgement: TRUE\nIt is false to say the units differ.", True),
+        ("__Equivalence Judgement__: TRUE\n\nSame value in other units.", True),
+        # the header phrase quoted inside the justification is not a section
+        (
+            '## Equivalence Judgement\nFALSE\n\n## Justification\nThe phrase "Equivalence Judgement: TRUE" would be incorrect.',
+            False,
+        ),
         # a revised verdict: the last one wins
         ("## Equivalence Judgement\nTRUE\n\nOn reflection:\n## Equivalence Judgement\nFALSE", False),
         # no header: a verdict alone on its line still counts, prose does not
