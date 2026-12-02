@@ -28,9 +28,14 @@ from nemo_skills.evaluation.metrics.audio_metrics import AudioMetrics
         # the judge's last verdict decides
         ("A first pass gave Rating: 5, but the dates differ.\nRating: 1", (False, 1.0)),
         ("Judgement: Yes. On reflection the names differ.\nJudgement: No", (False, 0.0)),
+        ("Rating: 5\nOn reflection the dates differ.\nJudgement: No", (False, 0.0)),
+        ("Judgement: No\nOn reflection it matches.\nRating: 4", (True, 4.0)),
         # a rating outside the 0-5 scale is not an AudioBench rating
         ("Explanation: mostly right.\nRating: 8/10", (False, 0.0)),
         ("Explanation: mostly right.\nRating: 7", (False, 0.0)),
+        ("Explanation: mostly right.\nRating: **4**/10", (False, 0.0)),
+        ("Rating: 5\nOn reflection it is wrong.\nRating: -1", (False, 0.0)),
+        ("Explanation: close.\nRating: __4__", (True, 4.0)),
         # an unlabelled yes is not a verdict
         ("The model says yes where the reference says no.", (False, 0.0)),
     ],
