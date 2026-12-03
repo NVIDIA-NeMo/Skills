@@ -123,15 +123,12 @@ def preprocess_code(generation_dict: dict, language: str = "python", strip_white
     # 1. Handle reasoning traces: <think>...</think>
     # ---------------------------------------------------------
     if "</think>" in completion:
-        # partition is faster than regex and avoids imports
-        _, separator, post_thought = completion.partition("</think>")
-        if separator:
-            # Keep content after the closing tag
-            completion = post_thought
-        else:
-            # <think> opened but never closed -> Invalid generation
-            generation_dict["completion"] = ""
-            return generation_dict
+        # Keep content after the closing tag
+        completion = completion.partition("</think>")[2]
+    elif "<think>" in completion:
+        # <think> opened but never closed -> Invalid generation
+        generation_dict["completion"] = ""
+        return generation_dict
 
     # ---------------------------------------------------------
     # 2. Extract fenced code block
@@ -141,17 +138,19 @@ def preprocess_code(generation_dict: dict, language: str = "python", strip_white
 
     # Find the *last* occurrence of the code block (handles CoT steps)
     start_index = completion.rfind(specific_fence)
-    fence_len = len(specific_fence)
 
     # Fallback to generic fence if specific language tag is missing
     if start_index == -1:
         start_index = completion.rfind(generic_fence)
-        fence_len = len(generic_fence)
+        # Fences alternate between opening and closing ones. With an even number of fences
+        # the last one closes the final block, so its opening fence is the one before it.
+        if start_index != -1 and completion.count(generic_fence) % 2 == 0:
+            start_index = completion.rfind(generic_fence, 0, start_index)
 
     if start_index != -1:
-        # Move past the opening fence
-        content_start = start_index + fence_len
-        completion = completion[content_start:]
+        # Move past the opening fence and its info string (e.g. ```py, ```python3, ```c++)
+        content_start = completion.find("\n", start_index)
+        completion = completion[content_start + 1 :] if content_start != -1 else ""
 
         # Check for closing fence
         end_index = completion.find(generic_fence)
