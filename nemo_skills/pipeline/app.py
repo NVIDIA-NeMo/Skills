@@ -21,6 +21,17 @@ from typer.models import ParameterInfo
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_enable=False)
 
+DEPRECATION_NOTICE = (
+    "WARNING: NeMo-Skills is deprecated and will be archived soon. "
+    "Please move to NeMo-Gym: https://github.com/NVIDIA-NeMo/Gym"
+)
+
+
+@app.callback()
+def print_deprecation_notice():
+    """NeMo-Skills is deprecated and will be archived soon. Please move to NeMo-Gym."""
+    typer.secho(DEPRECATION_NOTICE, fg=typer.colors.YELLOW, err=True)
+
 
 def typer_unpacker(f: Callable):
     """from https://github.com/fastapi/typer/issues/279"""

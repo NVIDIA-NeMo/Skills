@@ -15,6 +15,7 @@ plugins:
         'openmathreasoning1/dataset.md': 'releases/openmathreasoning/dataset.md'
 theme:
   name: material
+  custom_dir: overrides
   logo: favicon.ico
   favicon: favicon.ico
   palette:

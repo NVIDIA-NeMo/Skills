@@ -1,14 +1,14 @@
 # Nemo Skills
 
-> [!NOTE]
-> **Benchmarks and rollouts are moving to [NeMo-Gym](https://github.com/NVIDIA-NeMo/Gym).** We
-> encourage you to move your rollout workflows over to NeMo-Gym, and to implement new benchmarks
-> there rather than in Nemo-Skills.
+> [!WARNING]
+> **NeMo-Skills is deprecated and will be archived soon.** Please move to
+> [NeMo-Gym](https://github.com/NVIDIA-NeMo/Gym): benchmarks, environments, rollouts and code execution
+> live there now.
 >
-> Nemo-Skills will continue to add support for running NeMo-Gym benchmarks, so you can run them with
-> the same cluster configs, server configurations, and slurm setup you already use. The benchmark
-> implementation itself should live in NeMo-Gym. An early version of this exists today as
-> `ns nemo_gym_rollouts`, but the interface is experimental and will likely change.
+> The code-execution sandbox has been removed from NeMo-Skills. Commands and benchmarks that needed it
+> (`--with_sandbox`, `++code_execution=True`, the Python tool, Lean4 proofs, ioi/icpc/ccc/scicode) now stop with
+> an error that points to NeMo-Gym. Sandbox images built from earlier versions are no longer supported and should
+> not be used.
 
 Nemo-Skills is a collection of pipelines to improve "skills" of large language models (LLMs). We support everything needed for LLM development, from synthetic data generation, to model training, to evaluation on a wide range of benchmarks. Start developing on a local workstation and move to a large-scale Slurm cluster with just a one-line change.
 
