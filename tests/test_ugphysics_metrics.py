@@ -40,6 +40,8 @@ from nemo_skills.evaluation.metrics.ugphysics_metrics import UGPhysicsMetrics
         ("__Equivalence Judgement__: __TRUE__\n\nSame value.", True),
         ("Equivalence Judgement: TRUEish\n\nFALSE", False),
         ("Equivalence Judgement: TRUE\r\nEquivalence Judgement:\r\nFALSE\r\n", False),
+        # closing hashes on a Markdown header
+        ("## Equivalence Judgement\nTRUE\n\n## Equivalence Judgement ##\nFALSE", False),
         # a revised verdict: the last one wins
         ("## Equivalence Judgement\nTRUE\n\nOn reflection:\n## Equivalence Judgement\nFALSE", False),
         # no header: a verdict alone on its line still counts, prose does not

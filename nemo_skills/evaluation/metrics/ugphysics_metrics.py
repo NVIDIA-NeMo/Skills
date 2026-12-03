@@ -39,7 +39,7 @@ class UGPhysicsMetrics(MathMetrics):
             # phrase quoted inside the justification is not read as a section; the verdict sits on the
             # same line or the next (LF or CRLF), and may close with emphasis such as "__TRUE__"
             equiv_matches = re.findall(
-                r"^[ \t#*_>]*Equivalence[ \t]*Judge?ment[ \t*_:\]]*(?:\r?\n[ \t*_\[(]*)?(TRUE|FALSE)(?![A-Za-z0-9])",
+                r"^[ \t#*_>]*Equivalence[ \t]*Judge?ment[ \t*_:\]#]*(?:\r?\n[ \t*_\[(]*)?(TRUE|FALSE)(?![A-Za-z0-9])",
                 judgement,
                 re.IGNORECASE | re.MULTILINE,
             )
