@@ -20,7 +20,6 @@ _containers = {
     "vllm": "dockerfile:dockerfiles/Dockerfile.vllm",
     "sglang": "lmsysorg/sglang:v0.5.10.post1",
     "megatron": "dockerfile:dockerfiles/Dockerfile.megatron",
-    "sandbox": "dockerfile:dockerfiles/Dockerfile.sandbox",
     "nemo-skills": "dockerfile:dockerfiles/Dockerfile.nemo-skills",
     "verl": "dockerfile:dockerfiles/Dockerfile.verl",
     "nemo-rl": "nvcr.io/nvidia/nemo-rl:v0.6.0",

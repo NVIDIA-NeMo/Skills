@@ -66,25 +66,6 @@ jobs:
           --cache-to type=registry,ref=ghcr.io/${REPO_LOWER}/nemo-skills-image:cache,mode=min \
           --load \
           .
-
-        # Free up build cache before building the next image.
-        # buildx --load exports a tarball then imports layers, so both
-        # exist on disk at once. Pruning the builder cache between builds
-        # reclaims enough space for the sandbox image to load.
-        docker builder prune -f
-
-        # Build sandbox-image with expected tag
-        SANDBOX_HASH=$(sha256sum dockerfiles/Dockerfile.sandbox | cut -d' ' -f1 | cut -c1-12)
-        SANDBOX_TAG="locally-built-dockerfiles-dockerfile-sandbox:${SANDBOX_HASH}"
-        docker buildx build \
-          --tag nemo-skills-sandbox-image \
-          --tag ${SANDBOX_TAG} \
-          --file dockerfiles/Dockerfile.sandbox \
-          --build-arg GITHUB_CI=1 \
-          --cache-from type=registry,ref=ghcr.io/${REPO_LOWER}/nemo-skills-sandbox-image:cache \
-          --cache-to type=registry,ref=ghcr.io/${REPO_LOWER}/nemo-skills-sandbox-image:cache,mode=min \
-          --load \
-          .
     - name: Run all tests
       env:
         NV_INFERENCE_API_KEY: ${{ secrets.NV_INFERENCE_API_KEY }}
@@ -94,8 +75,6 @@ jobs:
         # Default shared runtime directory
         sudo mkdir -p /nemo_run
         sudo chmod 777 /nemo_run
-        docker run --rm --network=host -v /nemo_run:/nemo_run nemo-skills-sandbox-image &
-        sleep 10
         set -o pipefail # this will make sure next line returns non-0 exit code if tests fail
         ns prepare_data gsm8k math-500 hle
         python -m pytest tests/ -m "not gpu" --junitxml=pytest.xml --cov-report=term-missing:skip-covered --cov=nemo_skills --cov=pipeline --durations=30 -rs -s -vvv
