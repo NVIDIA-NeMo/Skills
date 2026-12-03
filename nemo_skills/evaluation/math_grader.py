@@ -58,8 +58,11 @@ def math_equal(gt_answer, predicted_answer, take_modulo: int | None = None, **kw
     is_mcq = re.fullmatch("|".join(mcq_options), norm_gt_mcq)
     parsed_gt = parse(gt_answer, [StringExtractionConfig(strings=tuple(mcq_options))])
     parsed_pred = parse(predicted_answer, [StringExtractionConfig(strings=tuple(mcq_options))])
-    if is_mcq and verify(parsed_gt, parsed_pred):
-        return verify(parsed_gt, parsed_pred)
+    # StringExtractionConfig returns the first option letter it finds, so "A, C" or "A or B"
+    # would match "A". Only accept a prediction that names a single option.
+    pred_options = set(re.findall(rf"(?<![A-Za-z\\])[{mcq_options}](?![A-Za-z])", predicted_answer))
+    if is_mcq and len(pred_options) == 1 and verify(parsed_gt, parsed_pred):
+        return True
 
     # Additional normalization step
     gt_answer = _additional_normalization(gt_answer)

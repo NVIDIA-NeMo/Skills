@@ -68,6 +68,13 @@ def test_correct_examples(output_pair):
         ("odd", "\\text{oddd}"),
         ("E", "\\mathrm{E}*2"),
         ("\\sqrt{67},-\\sqrt{85}", "\\sqrt{67}"),
+        # a prediction naming several options is not a single-option answer
+        ("A", "A, C"),
+        ("A", "A, B, C, D"),
+        ("A", "A or B"),
+        ("A", "A and C"),
+        ("A", "\\text{A, C}"),
+        ("B", "\\text{B or D}"),
     ],
     ids=str,
 )
@@ -76,3 +83,13 @@ def test_incorrect_examples(output_pair):
     assert output is False
     output = math_equal(output_pair[1], output_pair[0])
     assert output is False
+
+
+@pytest.mark.parametrize(
+    "predicted_answer",
+    ["B", "(B)", "\\text{B}", "\\textbf{(B)}", "B. 4.3 million metric tons"],
+    ids=str,
+)
+def test_mcq_single_option(predicted_answer):
+    assert math_equal("B", predicted_answer) is True
+    assert math_equal("A", predicted_answer) is False
