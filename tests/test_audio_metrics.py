@@ -38,6 +38,8 @@ from nemo_skills.evaluation.metrics.audio_metrics import AudioMetrics
         ("Explanation: mostly right.\nRating: 4/-10", (False, 0.0)),
         ("Explanation: mostly right.\nRating: 4/ten", (False, 0.0)),
         ("Explanation: close.\nRating: 4 / 5", (True, 4.0)),
+        ("Explanation: mostly right.\nRating: 4/5e1", (False, 0.0)),
+        ("Explanation: close.\nRating: 4/5.", (True, 4.0)),
         ("Rating: 5\nOn reflection it is wrong.\nRating: -1", (False, 0.0)),
         ("Explanation: close.\nRating: __4__", (True, 4.0)),
         # an unlabelled yes is not a verdict
