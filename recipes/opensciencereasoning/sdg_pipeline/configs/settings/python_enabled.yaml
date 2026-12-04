@@ -1,4 +1,6 @@
 # Overrides to enable python-tool-assisted generations across pipelines.
+# These needed the code-execution sandbox, which has been removed from NeMo-Skills: with this setting
+# the generate_solutions stage stops with an error that points to NeMo-Gym.
 
 stages:
   generate_solutions:

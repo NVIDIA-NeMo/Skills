@@ -125,6 +125,12 @@ focuses on generating solutions that leverage external tools, more specifically,
 10. [Optional] [Merge new summaries](https://github.com/NVIDIA-NeMo/Skills/tree/main/recipes/openmathreasoning/scripts/merge_new_summary.py) with the original reasoning solution (`merge_new_summaries` stage).
 11.  Prepare the final dataset for SFT (`prepare_for_sft` stage).
 
+!!! warning "TIR generation no longer runs"
+
+    Both TIR variants generate solutions with `++code_execution=true` and `with_sandbox: true`, which needed the
+    code-execution sandbox. The sandbox has been removed from NeMo-Skills, so these runs now stop with an error.
+    Please use [NeMo-Gym](https://github.com/NVIDIA-NeMo/Gym) for code execution.
+
 We provide configurations for two TIR variants:
 
 *   **Using LIMO:** This variant ([`tir-limo.yaml`](https://github.com/NVIDIA-NeMo/Skills/tree/main/recipes/openmathreasoning/configs/solution_sdg/tir-limo.yaml)) uses the [LIMO model](https://huggingface.co/GAIR/LIMO) and includes strict filtering steps based on code fragment novelty and significance. These steps are marked with [Optional] in the list above and should typically be run together or skipped together. Run with:

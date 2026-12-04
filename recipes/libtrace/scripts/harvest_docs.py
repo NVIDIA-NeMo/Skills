@@ -15,13 +15,13 @@
 """
 Harvest library docstrings for LibTrace.
 
-Inputs: libraries available in the sandbox image.
+Inputs: libraries installed in the container this runs in.
 Outputs: JSONL files under <output_dir> (per-library + unified).
 
-If libraries are missing, rebuild the sandbox image with your deps.
+If libraries are missing, install them in the container (dockerfiles/environment.yml lists the defaults).
 
 Example:
-  ns run_cmd --cluster=local --container=sandbox \
+  ns run_cmd --cluster=local --container=<image-with-the-libraries> \
     --log_dir /workspace/libtrace-results/harvest-docs-chem/logs \
     "python /nemo_run/code/recipes/libtrace/scripts/harvest_docs.py \
       --domain chem --output_dir /workspace/libtrace-results/harvest-docs-chem/results"

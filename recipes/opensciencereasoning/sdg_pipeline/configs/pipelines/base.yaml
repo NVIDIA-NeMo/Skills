@@ -195,7 +195,6 @@ stages:
         num_chunks: 20
         num_random_seeds: 5
         server_args: "--async-scheduling"
-        with_sandbox: False
 
       ctx_args: >-
         ${stages.generate_solutions.prompt_config}

@@ -6,36 +6,22 @@ specific libraries.
 
 LLM inference examples below use `openai/gpt-oss-120b`.
 
-## Prerequisites: Build the sandbox image
-
-LibTrace requires a custom sandbox container with scientific libraries
-(PySCF, RDKit, OpenBabel, BioPython, etc.). Build it from the repo root:
-
-```bash
-docker build -f recipes/libtrace/dockerfiles/Dockerfile.sandbox \
-  -t nemo-skills-sandbox-libtrace .
-```
-
-Then convert to squashfs for Slurm/enroot (if running on a cluster):
-
-```bash
-enroot import -o nemo-skills-sandbox-libtrace.sqsh -- dockerd://nemo-skills-sandbox-libtrace
-```
-
-Point the `sandbox` entry in your cluster config YAML to this image.
-
-The Dockerfile copies the standard `start-with-nginx.sh` as a base and layers
-a thin wrapper (`recipes/libtrace/dockerfiles/start-with-nginx.sh`) that sets
-environment variables for MPI/InfiniBand isolation, PySCF memory limits, and
-thread pinning.
+> [!WARNING]
+> The code-execution sandbox has been removed from NeMo-Skills, and NeMo-Skills is deprecated and will be archived
+> soon. The LibTrace sandbox image built on it is removed too.
+> Step 1 ran inside that image; it now needs a container that has the libraries installed
+> ([`dockerfiles/environment.yml`](dockerfiles/environment.yml) lists the ones the image had).
+> Step 7 solves problems with `--with_sandbox ++code_execution=true`, which now stops with an error;
+> please use [NeMo-Gym](https://github.com/NVIDIA-NeMo/Gym) for code execution.
+> The commands below are kept as a record of how the recipe was run.
 
 ## Step 1: Extract library docs
 
-Run inside the Nemo-Skills sandbox container. If the required libraries are
-missing, rebuild the sandbox image with your dependencies and rerun.
+Run inside a container that has the libraries to document installed (the removed LibTrace sandbox image
+had the ones in `dockerfiles/environment.yml`).
 
 ```bash
-ns run_cmd --cluster=local --container=sandbox \
+ns run_cmd --cluster=local --container=<image-with-the-libraries> \
   --log_dir /workspace/libtrace-results/harvest-docs-chem/logs \
   "python /nemo_run/code/recipes/libtrace/scripts/harvest_docs.py \
     --domain chem \
@@ -184,7 +170,7 @@ ns run_cmd --cluster=local \
 ### Custom library list
 
 ```bash
-ns run_cmd --cluster=local --container=sandbox \
+ns run_cmd --cluster=local --container=<image-with-the-libraries> \
   "python /nemo_run/code/recipes/libtrace/scripts/harvest_docs.py \
     --libraries rdkit.Chem rdkit.DataStructs \
     --output_dir /workspace/libtrace-results \
