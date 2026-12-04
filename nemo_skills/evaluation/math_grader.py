@@ -24,13 +24,13 @@ LOG = logging.getLogger(get_logger_name(__file__))
 
 
 def _additional_normalization(expr):
-    # Remove % and \\% from the number
-    percentage_pattern = r"^(\d+\.?\d*)(?:\\%|%)$"
+    # Remove . corresponding to the end of sentence
+    expr = expr.rstrip(".\\")
+    # Remove % and \\% from the number, also when a space or LaTeX spacing (\\, \\; \\: \\! \\ ) precedes it
+    percentage_pattern = r"^(-?(?:\d+\.?\d*|\.\d+))(?:\s|\\[,;:! ])*(?:\\%|%)$"
     match_gt = re.fullmatch(percentage_pattern, expr)
     if match_gt:
         expr = match_gt.group(1)
-    # Remove . corresponding to the end of sentence
-    expr = expr.rstrip(".\\")
     return expr
 
 
