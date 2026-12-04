@@ -680,19 +680,19 @@ def eval(
             judge_pipeline_args["output_dir"] = str(Path(output_dir) / benchmark_args.eval_subfolder)
 
             # judge_step_fn is a :: path to the judge creator function (locate() convention).
-            # Could be set directly in JUDGE_PIPELINE_ARGS; falls back to None for LLM judge.
-            judge_step_fn = judge_pipeline_args.pop("judge_step_fn", judge_step_fn)
+            # A benchmark override takes precedence over the CLI default for this benchmark only.
+            benchmark_judge_step_fn = judge_pipeline_args.pop("judge_step_fn", judge_step_fn)
 
             # TODO: we should rework the interface here to have consistent parameters between main llm and custom
             # judge creation steps. E.g. things like judge_model assignment below shouldn't be necessary
 
-            if judge_step_fn:
+            if benchmark_judge_step_fn:
                 has_tasks = True
-                if not callable(judge_step_fn):
+                if not callable(benchmark_judge_step_fn):
                     # Use locate() to dynamically load judge creator function
                     from nemo_skills.dataset.utils import locate
 
-                    judge_step_fn = locate(judge_step_fn)
+                    benchmark_judge_step_fn = locate(benchmark_judge_step_fn)
 
                 # Pass judge_model through so judge implementations can access it if needed (e.g. comet)
                 if judge_model:
@@ -702,7 +702,7 @@ def eval(
                     judge_pipeline_args.update(parse_kwargs(judge_pipeline_kwargs))
 
                 # Call with standardized parameters
-                judge_tasks = judge_step_fn(
+                judge_tasks = benchmark_judge_step_fn(
                     exp=exp,
                     expname=expname,
                     benchmark=benchmark,
