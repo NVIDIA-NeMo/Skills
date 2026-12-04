@@ -25,6 +25,41 @@ from nemo_skills.pipeline.utils.generation import (
     get_remaining_jobs,
     separate_hydra_args,
 )
+from nemo_skills.pipeline.utils.mounts import get_mounted_path, get_unmounted_path, is_mounted_filepath
+
+
+def test_mounts_with_a_shared_name_prefix():
+    config = {"executor": "local", "mounts": ["/host/models:/data"]}
+    assert not is_mounted_filepath(config, "/data-old/tokenizer.json")
+    with pytest.raises(ValueError, match="Could not find a mount path"):
+        get_mounted_path(config, "/host/models-v2/tokenizer.json")
+    with pytest.raises(ValueError, match="Could not find a mount path"):
+        get_unmounted_path(config, "/data-old/tokenizer.json")
+
+    config["mounts"].append("/host/models-v2:/data-old")
+    assert is_mounted_filepath(config, "/data-old/tokenizer.json")
+    assert get_mounted_path(config, "/host/models-v2/tokenizer.json") == "/data-old/tokenizer.json"
+    assert get_unmounted_path(config, "/data-old/tokenizer.json") == "/host/models-v2/tokenizer.json"
+
+
+@pytest.mark.parametrize("suffix", ["", "/"])
+def test_mount_root_and_descendants(suffix):
+    config = {"executor": "local", "mounts": [f"/host/models{suffix}:/data{suffix}"]}
+    assert is_mounted_filepath(config, "/data")
+    assert get_unmounted_path(config, "/data").rstrip("/") == "/host/models"
+    assert get_mounted_path(config, "/host/models").rstrip("/") == "/data"
+    assert get_unmounted_path(config, "/data/sub/file") == "/host/models/sub/file"
+    assert get_mounted_path(config, "/host/models/sub/file") == "/data/sub/file"
+    assert get_unmounted_path(config, "/host/models/sub/file") == "/host/models/sub/file"
+    assert get_mounted_path(config, "/data/sub/file") == "/data/sub/file"
+
+
+def test_container_root_mount():
+    config = {"executor": "local", "mounts": ["/host:/"]}
+    assert is_mounted_filepath(config, "/")
+    assert not is_mounted_filepath(config, "")
+    assert get_mounted_path(config, "/host/sub/file") == "/sub/file"
+    assert get_unmounted_path(config, "/sub/file") == "/host/sub/file"
 
 
 def create_done_files(output_dir, seed_chunk_pairs):
