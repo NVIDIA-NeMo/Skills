@@ -16,7 +16,6 @@
 
 This pipeline command runs rollout collection with NeMo Gym, orchestrating:
 - vLLM model server (optional, can use pre-hosted)
-- Sandbox for code execution (optional)
 - NeMo Gym servers (ng_run)
 - Rollout collection client (ng_collect_rollouts)
 
@@ -24,14 +23,13 @@ Example usage:
     # Self-hosted vLLM server
     ns nemo_gym_rollouts \\
         --cluster local \\
-        --config_paths "ns_tools/configs/ns_tools.yaml,math_with_judge/configs/math_with_judge.yaml" \\
+        --config_paths "math_with_judge/configs/math_with_judge.yaml" \\
         --input_file data/example.jsonl \\
         --output_dir /results/rollouts \\
         --model /path/to/model \\
         --server_type vllm \\
         --server_gpus 1 \\
-        --with_sandbox \\
-        +agent_name=ns_tools_simple_agent \\
+        +agent_name=math_with_judge_simple_agent \\
         +limit=10 \\
         +num_samples_in_parallel=3 \\
         +num_repeats=4  # Run each prompt 4 times for mean@4
@@ -39,16 +37,15 @@ Example usage:
     # Pre-hosted server
     ns nemo_gym_rollouts \\
         --cluster local \\
-        --config_paths "ns_tools/configs/ns_tools.yaml" \\
+        --config_paths "math_with_judge/configs/math_with_judge.yaml" \\
         --input_file data/example.jsonl \\
         --output_dir /results/rollouts \\
         --server_address http://localhost:8000/v1 \\
         --model nvidia/model-name \\
-        +agent_name=ns_tools_simple_agent
+        +agent_name=math_with_judge_simple_agent
 """
 
 import logging
-from typing import List
 
 import typer
 
@@ -64,7 +61,6 @@ from nemo_skills.pipeline.utils.declarative import (
 from nemo_skills.pipeline.utils.mounts import get_unmounted_path
 from nemo_skills.pipeline.utils.scripts import (
     NemoGymRolloutsScript,
-    SandboxScript,
     ServerScript,
 )
 from nemo_skills.utils import get_logger_name, setup_logging, str_ids_to_list
@@ -106,11 +102,6 @@ def nemo_gym_rollouts(
         None,
         help="Override the container image for the server. "
         "If not specified, uses cluster_config['containers'][server_type].",
-    ),
-    with_sandbox: bool = typer.Option(False, help="If True, start a sandbox container for code execution"),
-    sandbox_mounts: List[str] | None = typer.Option(
-        None,
-        help="Mounts to pass only to the sandbox container. Supports src:dst[:ro|rw].",
     ),
     gym_container: str | None = typer.Option(
         None,
@@ -172,9 +163,8 @@ def nemo_gym_rollouts(
 
     This command orchestrates running rollout collection with NeMo Gym:
     1. Optionally starts a vLLM model server (or uses pre-hosted)
-    2. Optionally starts a sandbox for code execution
-    3. Starts NeMo Gym servers via ng_run
-    4. Runs ng_collect_rollouts to collect rollouts
+    2. Starts NeMo Gym servers via ng_run
+    3. Runs ng_collect_rollouts to collect rollouts
 
     All Hydra arguments (prefixed with + or ++) are passed through to ng_run
     and ng_collect_rollouts. Common arguments include:
@@ -184,7 +174,7 @@ def nemo_gym_rollouts(
     - +num_repeats=N (run each prompt N times for mean@k evaluation)
 
     For large-scale rollout collection, use --num_random_seeds to create multiple
-    independent jobs. Each job has its own server and sandbox (unique ports to avoid
+    independent jobs. Each job has its own server (unique ports to avoid
     conflicts if scheduled on same node) and writes to rollouts-rs{i}.jsonl.
 
     Use --starting_seed to offset seed numbering (e.g., to continue from a previous run).
@@ -194,8 +184,6 @@ def nemo_gym_rollouts(
     extra_arguments = " ".join(ctx.args)
     LOG.info("Starting NeMo Gym rollouts pipeline")
     LOG.info(f"Extra arguments: {extra_arguments}")
-    if sandbox_mounts and not with_sandbox:
-        raise ValueError("--sandbox-mounts requires --with-sandbox")
 
     # Parse config paths
     config_paths_list = [p.strip() for p in config_paths.split(",") if p.strip()]
@@ -308,7 +296,7 @@ def nemo_gym_rollouts(
             LOG.info("All seeds already have output files. Nothing to run.")
             return None
 
-    # Build jobs - one per seed, each with its own server/sandbox (unique ports)
+    # Build jobs - one per seed, each with its own server (unique ports)
     jobs = []
     for seed_idx in seed_indices:
         components = []
@@ -342,24 +330,7 @@ def nemo_gym_rollouts(
             components.append(server_cmd)
             LOG.info(f"Job{job_suffix}: server on port {server_script.port}")
 
-        # 2. Sandbox (optional) - each job gets its own sandbox with unique port
-        sandbox_script = None
-        if with_sandbox:
-            sandbox_script = SandboxScript(
-                cluster_config=cluster_config,
-                allocate_port=True,
-            )
-
-            sandbox_cmd = Command(
-                script=sandbox_script,
-                container=cluster_config["containers"]["sandbox"],
-                name=f"{expname}_sandbox{job_suffix}",
-                mounts=sandbox_mounts,
-            )
-            components.append(sandbox_cmd)
-            LOG.info(f"Job{job_suffix}: sandbox on port {sandbox_script.port}")
-
-        # 3. NeMo Gym rollouts
+        # 2. NeMo Gym rollouts
         nemo_gym_script = NemoGymRolloutsScript(
             config_paths=config_paths_list,
             input_file=input_file,
@@ -367,7 +338,6 @@ def nemo_gym_rollouts(
             extra_arguments=extra_arguments,
             server=server_script,
             server_address=server_address if pre_hosted else None,
-            sandbox=sandbox_script,
             gym_path=gym_path,
             policy_api_key=policy_api_key,
             policy_model_name=policy_model_name,

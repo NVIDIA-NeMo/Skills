@@ -31,7 +31,7 @@ from nemo_skills.pipeline.utils.eval import (
     EvalGenerationUnit,
     prepare_eval_commands,
 )
-from nemo_skills.pipeline.utils.scripts import EvalClientScript, SandboxScript, ServerScript
+from nemo_skills.pipeline.utils.scripts import EvalClientScript, ServerScript
 from nemo_skills.utils import (
     get_logger_name,
     setup_logging,
@@ -68,10 +68,6 @@ def _create_llm_judge_tasks(
     partition,
     account,
     main_container,
-    sandbox_container,
-    with_sandbox,
-    keep_mounts_for_sandbox,
-    sandbox_mounts,
     run_after,
     reuse_code_exp,
     reuse_code,
@@ -112,10 +108,6 @@ def _create_llm_judge_tasks(
         partition=partition,
         account=account,
         main_container=main_container,
-        sandbox_container=sandbox_container,
-        with_sandbox=with_sandbox,
-        keep_mounts_for_sandbox=keep_mounts_for_sandbox,
-        sandbox_mounts=sandbox_mounts,
         run_after=run_after,
         reuse_code_exp=reuse_code_exp,
         reuse_code=reuse_code,
@@ -228,7 +220,6 @@ def eval(
         "CLI: space-separated. Python API: string or list. Single value broadcasts to all models.",
     ),
     main_container: str = typer.Option(None, help="Override container image for the main evaluation client"),
-    sandbox_container: str = typer.Option(None, help="Override container image for the sandbox"),
     judge_container: str = typer.Option(None, help="Override container image for GPU-based judges (comet, nvembed)"),
     judge_server_container: str = typer.Option(
         None, help="Override container image for the hosted judge server (if judge_server_gpus is set)"
@@ -293,15 +284,6 @@ def eval(
     rerun_done: bool = typer.Option(
         False, help="If True, will re-run jobs even if a corresponding '.done' file already exists"
     ),
-    with_sandbox: bool = typer.Option(False, help="If True, will start a sandbox container alongside this job"),
-    keep_mounts_for_sandbox: bool = typer.Option(
-        False,
-        help="If True, will keep the mounts for the sandbox container. Note that, it is risky given that sandbox executes LLM commands and could potentially lead to data loss. So, we advise not to use this unless absolutely necessary.",
-    ),
-    sandbox_mounts: List[str] = typer.Option(
-        None,
-        help="Mounts to pass only to the sandbox container. Supports src:dst[:ro|rw].",
-    ),
     check_mounted_paths: bool = typer.Option(False, help="Check if mounted paths are available on the remote machine"),
     log_samples: bool = typer.Option(
         False,
@@ -324,7 +306,7 @@ def eval(
     ),
     installation_command: str | None = typer.Option(
         None,
-        help="An installation command to run before main job. Only affects main task (not server or sandbox). "
+        help="An installation command to run before main job. Only affects main task (not server). "
         "You can use an arbitrary command here and we will run it on a single rank for each node. "
         "E.g. 'pip install my_package'",
     ),
@@ -470,8 +452,6 @@ def eval(
         extra_arguments=extra_arguments,
         data_dir=data_dir,
         exclusive=exclusive,
-        with_sandbox=with_sandbox,
-        keep_mounts_for_sandbox=keep_mounts_for_sandbox,
         wandb_parameters=wandb_parameters,
         eval_requires_judge=eval_requires_judge,
         generation_type=generation_type,
@@ -510,13 +490,7 @@ def eval(
         sequential = True if cluster_config["executor"] in ["local", "none"] else False
 
         for job_idx, job_args in enumerate(job_batches_units):
-            (
-                units,
-                job_benchmarks,
-                job_needs_sandbox,
-                job_needs_sandbox_to_keep_mounts,
-                job_sandbox_env_overrides,
-            ) = job_args
+            units, job_benchmarks = job_args
 
             benchmark_keys = [b for b in benchmarks_dict.keys() if b in job_benchmarks]
             task_name = f"{expname}-job{job_idx}-{'-'.join(benchmark_keys)}"
@@ -541,19 +515,6 @@ def eval(
                 else:
                     server_scripts.append(None)
 
-            sandbox_script = None
-            sandbox_enabled = (job_needs_sandbox or with_sandbox) is True
-            if sandbox_enabled:
-                sandbox_script = SandboxScript(
-                    cluster_config=cluster_config,
-                    keep_mounts=job_needs_sandbox_to_keep_mounts or keep_mounts_for_sandbox,
-                    allocate_port=True,
-                    env_overrides=job_sandbox_env_overrides,
-                )
-                # Ensure sandbox runs on all nodes in the group (like the server does)
-                # This is critical for multi-node setups where client tasks need local sandbox access
-                sandbox_script.span_group_nodes = True
-
             # Convert units to dict payloads for EvalClientScript
             unit_dicts = []
             for u in units:
@@ -569,7 +530,6 @@ def eval(
                             "script": u.script,
                             "requirements": u.requirements,
                             "wandb_parameters": u.wandb_parameters,
-                            "with_sandbox": u.with_sandbox,
                         }
                     )
                 else:
@@ -578,16 +538,14 @@ def eval(
             client_script = EvalClientScript(
                 units=unit_dicts,
                 single_node_mode=single_node_mode,
-                with_sandbox=sandbox_enabled,
                 servers=server_scripts,
                 server_addresses_prehosted=server_addresses_list,
                 model_names=models_list,
                 server_types=server_types_list,
-                sandbox=sandbox_script,
                 installation_command=installation_command,
             )
 
-            # Build groups: group0 = (optional server0) + (optional sandbox) + client
+            # Build groups: group0 = (optional server0) + client
             groups = []
 
             group0_components = []
@@ -607,16 +565,6 @@ def eval(
                 group_gpus = int(server_gpus_list[0])
                 group_nodes = int(server_nodes_list[0])
                 group_tasks = int(group0_server.num_tasks)
-
-            if sandbox_script is not None:
-                group0_components.append(
-                    Command(
-                        script=sandbox_script,
-                        container=sandbox_container or cluster_config["containers"]["sandbox"],
-                        name=f"{task_name}_sandbox",
-                        mounts=sandbox_mounts,
-                    )
-                )
 
             group0_components.append(
                 Command(
@@ -797,10 +745,6 @@ def eval(
                     partition=partition,
                     account=account,
                     main_container=main_container,
-                    sandbox_container=sandbox_container,
-                    with_sandbox=with_sandbox,
-                    keep_mounts_for_sandbox=keep_mounts_for_sandbox,
-                    sandbox_mounts=sandbox_mounts,
                     run_after=run_after,
                     reuse_code_exp=reuse_code_exp,
                     reuse_code=reuse_code,

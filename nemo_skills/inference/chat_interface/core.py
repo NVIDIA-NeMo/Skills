@@ -14,21 +14,17 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import re
 from dataclasses import dataclass
-from enum import Enum, auto
 from pathlib import Path
 from typing import Any, Dict, Tuple
 
-import requests
 from openai import APIConnectionError
 from requests.exceptions import ConnectionError
 
-from nemo_skills.code_execution.sandbox import get_sandbox
-from nemo_skills.inference.model import get_code_execution_model, get_model
+from nemo_skills.inference.model import get_model
 from nemo_skills.prompt.utils import Prompt, get_prompt
 
 logger = logging.getLogger(__name__)
@@ -50,21 +46,12 @@ class AppConfig:
 
     # Prompt configuration
     base_prompt_config: str = "generic/math"
-    code_prompt_config: str = "openmath/tir"
     tokenizer: str = "nvidia/OpenMath-Nemotron-14B"
-    code_tags: str = "openmath"
-
-    # Code-execution related
-    initial_code_execution_state: bool = False
-    max_code_executions: int = 8
-    add_remaining_code_executions: bool = False
 
     # If model supports multiturn conversations
     support_multiturn: bool = True
     # Key name used in prompts config for the user's message
     chat_input_key: str = "problem"
-    # Model capabilities: "cot", "tir", "both" (toggleable)
-    supported_modes: str = "cot"
     # Path to the model config to get model name
     model_config_path: str | None = None
 
@@ -89,36 +76,10 @@ class AppConfig:
             logger.warning("Could not find '_name_or_path' in model config '%s'.", cfg_path)
             return
 
-        # ------------------------------------------------------------------
-        # Autodetection rules
-        # ------------------------------------------------------------------
-        openmath_re = re.compile(r"nvidia/OpenMath-Nemotron-\d+\.?\d?B")
-        kaggle_name = "nvidia/OpenMath-Nemotron-14B-Kaggle"
-
-        openmath_match = openmath_re.fullmatch(model_name)
-        if openmath_match:
-            logger.info("Detected %s model- applying model-specific overrides.", model_name)
-            self.add_remaining_code_executions = True
-            self.initial_code_execution_state = True
+        # OpenMath-Nemotron models (including the Kaggle one) do not support multiturn conversations.
+        if re.fullmatch(r"nvidia/OpenMath-Nemotron-\d+\.?\d?B(-Kaggle)?", model_name):
+            logger.info("Detected %s model - applying model-specific overrides.", model_name)
             self.support_multiturn = False
-            self.supported_modes = "both"
-            return
-
-        if model_name == kaggle_name:
-            logger.info("Detected %s model - applying model-specific overrides.", kaggle_name)
-            self.supported_modes = "tir"
-            self.initial_code_execution_state = True
-            self.support_multiturn = False
-            self.code_prompt_config = "generic/math"
-            return
-
-
-class CodeExecStatus(Enum):
-    """High-level availability of the Python code-execution toolchain."""
-
-    NOT_REQUESTED = auto()
-    DISABLED = auto()  # requested but unavailable (either model or sandbox down)
-    ENABLED = auto()
 
 
 # -----------------------------------------------------------------------------
@@ -133,7 +94,7 @@ class PromptManager:
         self._cfg = cfg
         self._cache: Dict[str, Prompt] = {}
 
-    def get(self, use_code: bool, prompt_config_override: str | None = None) -> Prompt:
+    def get(self, prompt_config_override: str | None = None) -> Prompt:
         """Initialize and cache the requested prompt object."""
         if prompt_config_override:
             # When using override, always load fresh (don't cache overrides)
@@ -141,7 +102,7 @@ class PromptManager:
             prompt = get_prompt(prompt_config=prompt_config_override, tokenizer=self._cfg.tokenizer)
             return prompt
 
-        path = self._cfg.code_prompt_config if use_code else self._cfg.base_prompt_config
+        path = self._cfg.base_prompt_config
         if path in self._cache:
             return self._cache[path]
 
@@ -152,30 +113,20 @@ class PromptManager:
 
 
 # -----------------------------------------------------------------------------
-# Model + sandbox loader
+# Model loader
 # -----------------------------------------------------------------------------
 
 
 class ModelLoader:
-    """Responsible for fetching / caching model handles and sandbox."""
+    """Responsible for fetching / caching the model handle."""
 
     def __init__(self, cfg: AppConfig):
         self._cfg = cfg
         self._generic_llm: Any | None = None
-        self._code_llm: Any | None = None
-        self._sandbox: Any | None = None
 
     @property
     def generic_llm(self) -> Any | None:  # noqa: D401
         return self._generic_llm
-
-    @property
-    def code_llm(self) -> Any | None:  # noqa: D401
-        return self._code_llm
-
-    @property
-    def sandbox(self):  # noqa: D401
-        return self._sandbox
 
     @property
     def cfg(self):  # noqa: D401
@@ -202,68 +153,3 @@ class ModelLoader:
         except Exception as e:  # noqa: BLE001
             logger.exception("Unexpected error loading generic model")
             return False, str(e)
-
-    def load_code_and_sandbox(self) -> Tuple[bool, str]:
-        """Attempt to load code-exec model and sandbox."""
-        if self._code_llm and self._sandbox:
-            return True, "already-loaded"
-
-        # Always (re)create sandbox first so we can attach it to the model.
-        try:
-            self._sandbox = get_sandbox(
-                host=self._cfg.host,
-                ssh_server=self._cfg.ssh_server,
-                ssh_key_path=self._cfg.ssh_key_path,
-            )
-        except Exception as e:  # noqa: BLE001
-            logger.exception("Failed to create sandbox client")
-            self._sandbox = None
-            return False, f"sandbox error: {e}"
-
-        code_params = {
-            "max_code_executions": self._cfg.max_code_executions,
-            "add_remaining_code_executions": self._cfg.add_remaining_code_executions,
-        }
-
-        try:
-            self._code_llm = get_code_execution_model(
-                server_type=self._cfg.server_type,
-                host=self._cfg.host,
-                ssh_server=self._cfg.ssh_server,
-                ssh_key_path=self._cfg.ssh_key_path,
-                sandbox=self._sandbox,
-                code_execution=code_params,
-            )
-            logger.info("Code-execution model loaded.")
-            return True, "success"
-        except (ConnectionError, APIConnectionError) as e:
-            logger.warning("Connection error loading code model: %s", e)
-            return False, str(e)
-        except Exception as e:  # noqa: BLE001
-            logger.exception("Unexpected error loading code model")
-            return False, str(e)
-
-    def get_code_execution_status(self, requested: bool) -> CodeExecStatus:
-        """Return the CodeExecStatus based on requested flag and availability."""
-        if not requested:
-            return CodeExecStatus.NOT_REQUESTED
-
-        if self._code_llm and self._sandbox and self._is_sandbox_alive():
-            return CodeExecStatus.ENABLED
-
-        return CodeExecStatus.DISABLED
-
-    def _is_sandbox_alive(self) -> bool:
-        if not self._sandbox or not hasattr(self._sandbox, "_get_execute_url"):
-            return False
-
-        try:
-            resp = asyncio.run(self._sandbox.execute_code("1"))
-            return int(resp[0]["stdout"].strip()) == 1
-        except requests.RequestException as e:  # noqa: BLE001
-            logger.warning("Sandbox health check failed: %s", e)
-            return False
-
-    def supports_code_toggle(self) -> bool:
-        """Return True if the backend advertises support for both execution modes."""
-        return self._cfg.supported_modes == "both"

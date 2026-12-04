@@ -1,5 +1,12 @@
 # Model evaluation
 
+!!! warning "Some commands on this page no longer run"
+
+    Commands here that execute code (`--with_sandbox`, `++code_execution=true`, the Python tool or Lean 4 checks)
+    relied on the code-execution sandbox, which has been removed from NeMo-Skills. They now stop with an error
+    and are kept as a record of how this work was done.
+    Please use [NeMo-Gym](https://github.com/NVIDIA-NeMo/Gym) to run them.
+
 Here are the commands you can run to reproduce our evaluation numbers.
 
 

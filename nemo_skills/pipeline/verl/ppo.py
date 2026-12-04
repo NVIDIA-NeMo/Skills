@@ -292,14 +292,6 @@ def ppo_verl(
         "--not_exclusive",
         help="If --not_exclusive is used, will NOT use --exclusive flag for slurm",
     ),
-    with_sandbox: bool = typer.Option(
-        False,
-        help="If True, will use the sandbox to run the training job",
-    ),
-    sandbox_mounts: List[str] = typer.Option(
-        None,
-        help="Mounts to pass only to the sandbox container. Supports src:dst[:ro|rw].",
-    ),
     script_module: str = typer.Option("verl.trainer.main_ppo", help="The script module to run. "),
     verl_config_dir: str = typer.Option(None, help="The directory containing the Verl config files. "),
     verl_config_name: str = typer.Option(None, help="The name of the Verl config file to use. "),
@@ -309,7 +301,7 @@ def ppo_verl(
     ),
     installation_command: str | None = typer.Option(
         None,
-        help="An installation command to run before main job. Only affects main task (not server or sandbox). "
+        help="An installation command to run before main job. Only affects main task (not server). "
         "You can use an arbitrary command here and we will run it on a single rank for each node. "
         "E.g. 'pip install my_package'",
     ),
@@ -433,8 +425,6 @@ def ppo_verl(
                 task_dependencies=[prev_task] if prev_task is not None else None,
                 sbatch_kwargs=parse_kwargs(sbatch_kwargs, exclusive=exclusive, qos=qos, time_min=time_min),
                 heterogeneous=True if server_config is not None else False,
-                with_sandbox=with_sandbox,
-                sandbox_mounts=sandbox_mounts,
                 installation_command=installation_command,
                 skip_hf_home_check=skip_hf_home_check,
             )

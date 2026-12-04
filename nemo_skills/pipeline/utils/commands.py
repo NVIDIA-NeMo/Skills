@@ -21,7 +21,6 @@ in server.py and other modules, designed to work with Command objects.
 
 from typing import Dict, Optional, Tuple
 
-from nemo_skills.pipeline.utils.exp import get_sandbox_command
 from nemo_skills.pipeline.utils.server import get_free_port, get_server_command
 
 
@@ -69,43 +68,6 @@ def vllm_server_command(
         "port": port,
         "log_prefix": "server",
         "num_tasks": num_tasks,
-    }
-
-    return cmd, metadata
-
-
-def sandbox_command(cluster_config: Dict, port: int, **kwargs) -> Tuple[str, Dict]:
-    """Build sandbox command.
-
-    Args:
-        cluster_config: Cluster configuration dictionary
-        port: Port to use for sandbox (required - must be coordinated with client)
-
-    Returns:
-        Tuple of (command_string, metadata_dict)
-
-    Note:
-        The port must be passed to both sandbox_command() and set as NEMO_SKILLS_SANDBOX_PORT
-        for the client command so they can communicate.
-    """
-    cmd = get_sandbox_command(cluster_config)
-
-    # Build PYTHONPATH from cluster config
-    pythonpath_env = {}
-    for env_var in cluster_config.get("env_vars", []):
-        if "PYTHONPATH" in env_var:
-            pythonpath = env_var[11:] if env_var.startswith("PYTHONPATH=") else env_var
-            pythonpath_env["PYTHONPATH"] = pythonpath + ":/app"
-            break
-
-    metadata = {
-        "port": port,
-        "log_prefix": "sandbox",
-        "environment": {
-            "LISTEN_PORT": str(port),
-            "NGINX_PORT": str(port),
-            **pythonpath_env,
-        },
     }
 
     return cmd, metadata

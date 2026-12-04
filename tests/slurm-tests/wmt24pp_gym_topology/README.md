@@ -42,7 +42,7 @@ reported together at the end, so one bad config doesn't mask others.
 The test reuses the recipe's existing setup. Cluster config must provide:
 
 - A workspace mount (typically `/workspace` per `slurm-tests/README.md`).
-- The vllm + nemo-rl + sandbox containers from `cluster_configs/<cluster>.yaml`.
+- The vllm + nemo-rl containers from `cluster_configs/<cluster>.yaml`.
 - `HF_HOME` populated with the three required models (or a network path that
   can fetch them on cold-load):
   - `nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16` (gated; used by C1/C2/C5)

@@ -826,108 +826,12 @@ class TestJobDependencies:
             assert handles[0] == "slurm_job_123"
 
 
-class TestGenerateEnvironmentVariables:
-    """Test that environment variables are properly passed through generate() with sandbox."""
-
-    @patch("nemo_skills.pipeline.utils.declarative.get_executor")
-    @patch("nemo_skills.pipeline.utils.declarative.temporary_env_update")
-    def test_generate_with_sandbox_passes_env_vars_correctly(self, mock_temp_env_update, mock_get_executor, tmp_path):
-        """Integration test: verify generate() with sandbox passes NEMO_SKILLS_SANDBOX_PORT to client,
-        and LISTEN_PORT/NGINX_PORT/PYTHONPATH to sandbox, matching old generate_v0.py behavior."""
-
-        # Track what environment variables were passed to each command via temporary_env_update
-        env_updates_captured = []
-
-        def capture_env_update(cluster_config, updates):
-            """Mock temporary_env_update to capture what env vars are being set."""
-            env_updates_captured.append(updates.copy())
-            # Return a context manager that does nothing
-            from contextlib import nullcontext
-
-            return nullcontext()
-
-        mock_temp_env_update.side_effect = capture_env_update
-
-        # Mock get_executor to return a mock executor
-        mock_executor = MagicMock()
-        mock_executor.packager = MagicMock()
-        mock_get_executor.return_value = mock_executor
-
-        # Create test input file
-        input_file = str(tmp_path / "input.jsonl")
-        with open(input_file, "w") as f:
-            f.write('{"problem": "test"}\n')
-
-        output_dir = str(tmp_path / "output")
-
-        # Mock get_exp to avoid actual experiment creation
-        with patch("nemo_skills.pipeline.utils.declarative.get_exp") as mock_get_exp:
-            with patch("nemo_skills.pipeline.utils.declarative.get_env_variables") as mock_get_env:
-                with patch("nemo_skills.pipeline.utils.declarative.run_exp"):
-                    mock_exp = MagicMock()
-                    mock_exp.add.return_value = "task_handle"
-                    mock_get_exp.return_value.__enter__.return_value = mock_exp
-                    mock_get_exp.return_value.__exit__ = MagicMock(return_value=False)
-                    mock_get_env.return_value = {"HF_HOME": "/hf"}
-
-                    # Call generate with sandbox enabled
-                    generate(
-                        ctx=wrap_arguments("++max_samples=1"),
-                        cluster=None,  # Will use executor="none"
-                        input_file=input_file,
-                        output_dir=output_dir,
-                        expname="test_env_vars",
-                        model="test-model",
-                        server_type="openai",
-                        server_address="http://localhost:5000",
-                        with_sandbox=True,  # Enable sandbox
-                        skip_hf_home_check=True,
-                        dry_run=True,
-                    )
-
-                    # Debug: print what we captured
-                    print(f"Captured env updates: {env_updates_captured}")
-
-                    # Verify both sandbox and client environment variables are captured
-                    assert len(env_updates_captured) >= 2, (
-                        f"Expected at least 2 environment updates (sandbox + client), got {len(env_updates_captured)}: {env_updates_captured}"
-                    )
-
-                    # Find the sandbox and client environment updates
-                    sandbox_env = None
-                    client_env = None
-                    for env_update in env_updates_captured:
-                        if "LISTEN_PORT" in env_update and "NGINX_PORT" in env_update:
-                            sandbox_env = env_update
-                        if "NEMO_SKILLS_SANDBOX_PORT" in env_update:
-                            client_env = env_update
-
-                    # Verify sandbox got LISTEN_PORT and NGINX_PORT
-                    assert sandbox_env is not None, (
-                        f"LISTEN_PORT/NGINX_PORT not set for sandbox command: {env_updates_captured}"
-                    )
-                    assert sandbox_env["LISTEN_PORT"] == sandbox_env["NGINX_PORT"], (
-                        f"LISTEN_PORT and NGINX_PORT should match: {sandbox_env}"
-                    )
-
-                    # Verify client got NEMO_SKILLS_SANDBOX_PORT
-                    assert client_env is not None, (
-                        f"NEMO_SKILLS_SANDBOX_PORT not set for client command: {env_updates_captured}"
-                    )
-
-                    # Verify the ports match between sandbox and client
-                    assert client_env["NEMO_SKILLS_SANDBOX_PORT"] == sandbox_env["LISTEN_PORT"], (
-                        f"Sandbox port mismatch: client has {client_env['NEMO_SKILLS_SANDBOX_PORT']}, "
-                        f"sandbox has {sandbox_env['LISTEN_PORT']}"
-                    )
-
-
 class TestMountsResolution:
     """Regression tests for the Command/Pipeline mounts resolution flow.
 
-    Covers the full (Command.mounts x script.keep_mounts) matrix described in
-    the sandbox-mount-leak bug analysis. The three bug rows share keep_mounts=False
-    and must NOT receive cluster mounts back via the Stage B additive merge.
+    Covers the full (Command.mounts x script.keep_mounts) matrix. The three bug rows
+    share keep_mounts=False and must NOT receive cluster mounts back via the Stage B
+    additive merge.
     """
 
     CLUSTER_MOUNTS = ["/cluster/a:/cluster/a", "/cluster/b:/cluster/b"]
@@ -945,9 +849,9 @@ class TestMountsResolution:
         "command_mounts, keep_mounts_attr, expected_mounts, expected_keep_mounts",
         [
             # Command.mounts=None
-            (None, None, None, True),  # non-sandbox (keep_mounts attr absent -> defaults True)
-            (None, True, None, True),  # sandbox opt-in: inherit cluster mounts
-            (None, False, [], False),  # sandbox default: empty list, flag propagated
+            (None, None, None, True),  # keep_mounts attr absent -> defaults True
+            (None, True, None, True),  # opt-in: inherit cluster mounts
+            (None, False, [], False),  # isolated: empty list, flag propagated
             # Command.mounts=[]
             ([], None, [], True),
             ([], True, [], True),
@@ -1025,7 +929,7 @@ class TestMountsResolution:
     # ---- Non-bug rows: expected pre-fix behavior is preserved ----
 
     def test_mounts_none_no_keep_mounts_attr_inherits_cluster(self):
-        """Non-sandbox script with no explicit mounts inherits cluster mounts."""
+        """A script with no keep_mounts attribute and no explicit mounts inherits cluster mounts."""
         mounts = self._run_pipeline_and_capture_mounts(command_mounts=None, keep_mounts_attr=None)
         # Stage C falls back to cluster mounts when mounts kwarg is None
         assert mounts is None
@@ -1036,7 +940,7 @@ class TestMountsResolution:
         assert mounts is None
 
     def test_mounts_empty_no_keep_mounts_attr_inherits_cluster(self):
-        """Empty Command.mounts on a non-sandbox script is treated as 'no extras' -> inherit."""
+        """Empty Command.mounts on a script without keep_mounts is treated as 'no extras' -> inherit."""
         mounts = self._run_pipeline_and_capture_mounts(command_mounts=[], keep_mounts_attr=None)
         assert mounts is None
 
@@ -1046,7 +950,7 @@ class TestMountsResolution:
         assert mounts is None
 
     def test_mounts_extra_no_keep_mounts_attr_additive_merge(self):
-        """Non-sandbox extras are additively merged with cluster mounts."""
+        """Extras on a script without keep_mounts are additively merged with cluster mounts."""
         mounts = self._run_pipeline_and_capture_mounts(command_mounts=["/a:/b"], keep_mounts_attr=None)
         assert mounts == self.CLUSTER_MOUNTS + ["/a:/b"]
 
@@ -1055,62 +959,23 @@ class TestMountsResolution:
         mounts = self._run_pipeline_and_capture_mounts(command_mounts=["/a:/b"], keep_mounts_attr=True)
         assert mounts == self.CLUSTER_MOUNTS + ["/a:/b"]
 
-    @patch("nemo_skills.pipeline.utils.scripts.server.sandbox_command", return_value=("echo sandbox", {}))
-    @patch("nemo_skills.pipeline.utils.scripts.server.get_free_port", return_value=12345)
-    def test_sandbox_script_mounts_override_keep_mounts_true(self, _mock_port, _mock_command):
-        """Explicit SandboxScript mounts are exact, even when keep_mounts=True."""
-        from nemo_skills.pipeline.utils.scripts import SandboxScript
-
-        cluster_config = {
-            "executor": "local",
-            "containers": {"sandbox": "sandbox:latest"},
-            "mounts": self.CLUSTER_MOUNTS,
-        }
-        command_mounts = ["/host/data:/sandbox/data:ro"]
-        sandbox = SandboxScript(cluster_config=cluster_config, keep_mounts=True)
-        cmd = Command(script=sandbox, container="sandbox:latest", name="sandbox", mounts=command_mounts)
-
-        _, exec_config = cmd.prepare_for_execution(cluster_config)
-
-        assert exec_config["mounts"] == command_mounts
-        assert exec_config["keep_mounts"] is False
-
-        pipeline = object.__new__(Pipeline)
-        pipeline.with_ray = False
-        hardware = HardwareConfig(num_gpus=0, num_nodes=1, num_tasks=1)
-        with patch("nemo_skills.pipeline.utils.declarative.get_executor") as mock_get_executor:
-            pipeline._create_executor(
-                cmd,
-                exec_config,
-                "sandbox:latest",
-                cluster_config,
-                "/tmp/logs",
-                hardware,
-                heterogeneous=False,
-                het_group=0,
-                total_het_groups=1,
-                overlap=True,
-            )
-
-        assert mock_get_executor.call_args.kwargs["mounts"] == command_mounts
-
     # ---- Bug rows: keep_mounts=False must isolate from cluster mounts ----
 
     def test_bug_row_1_mounts_none_keep_mounts_false_no_cluster_leak(self):
-        """Sandbox default (Command.mounts=None, keep_mounts=False): no cluster mounts leak through."""
+        """Isolated script (Command.mounts=None, keep_mounts=False): no cluster mounts leak through."""
         mounts = self._run_pipeline_and_capture_mounts(command_mounts=None, keep_mounts_attr=False)
         # Must be an empty list passed to get_executor so Stage C does NOT fall back to cluster mounts
         assert mounts == [], f"keep_mounts=False leaked cluster mounts: {mounts}"
 
     def test_bug_row_2_mounts_empty_keep_mounts_false_no_cluster_leak(self):
-        """Sandbox with explicit empty list (Command.mounts=[], keep_mounts=False): no cluster mounts leak."""
+        """Isolated script with explicit empty list (Command.mounts=[], keep_mounts=False): no cluster mounts leak."""
         mounts = self._run_pipeline_and_capture_mounts(command_mounts=[], keep_mounts_attr=False)
         assert mounts == [], f"keep_mounts=False leaked cluster mounts: {mounts}"
 
     def test_bug_row_3_mounts_extra_keep_mounts_false_no_cluster_merge(self):
-        """Sandbox with explicit extras (Command.mounts=[/a:/b], keep_mounts=False): extras verbatim, no cluster merge."""
+        """Isolated script with explicit extras (Command.mounts=[/a:/b], keep_mounts=False): extras verbatim, no cluster merge."""
         mounts = self._run_pipeline_and_capture_mounts(command_mounts=["/a:/b"], keep_mounts_attr=False)
-        assert mounts == ["/a:/b"], f"keep_mounts=False merged cluster mounts into sandbox: {mounts}"
+        assert mounts == ["/a:/b"], f"keep_mounts=False merged cluster mounts: {mounts}"
 
 
 if __name__ == "__main__":

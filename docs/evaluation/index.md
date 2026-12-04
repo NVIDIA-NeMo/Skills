@@ -5,7 +5,7 @@ We support many popular benchmarks and it's easy to add new in the future. The f
 - [**Math (natural language**)](./natural-math.md): e.g. [aime24](./natural-math.md#aime24), [aime25](./natural-math.md#aime25), [hmmt_feb25](./natural-math.md#hmmt_feb25)
 - [**Math (formal language)**](./formal-math.md): e.g. [minif2f](./formal-math.md#minif2f), [proofnet](./formal-math.md#proofnet), [putnam-bench](./formal-math.md#putnam-bench)
 - [**Code**](./code.md): e.g. [swe-bench](./code.md#swe-bench), [livecodebench](./code.md#livecodebench), [bird](./code.md#bird)
-- [**Scientific knowledge**](./scientific-knowledge.md): e.g., hle, scicode, gpqa.
+- [**Scientific knowledge**](./scientific-knowledge.md): e.g., hle, gpqa.
 - [**Instruction following**](./instruction-following.md): e.g. [ifbench](./instruction-following.md#ifbench), [ifeval](./instruction-following.md#ifeval)
 - [**Long-context**](./long-context.md): e.g. [ruler](./long-context.md#ruler), [mrcr](./long-context.md#mrcr), [aalcr](./long-context.md#aalcr)
 - [**Tool-calling**](./tool-calling.md): e.g. [bfcl_v3](./tool-calling.md#bfcl_v3)
@@ -174,7 +174,7 @@ Note that in this case the full path needs to end with `.yaml`!
 ### Customize evaluation parameters
 
 Different benchmarks have different evaluation options that you can customize. Here is an example of how to adjust
-code execution timeout for scicode benchmark
+the per-test timeout for livecodebench benchmark
 
 ```bash
     ++eval_config.timeout=60
@@ -255,7 +255,7 @@ To create a new benchmark follow this process:
 2. Create `prepare.py` file that will outputs `<split>.jsonl` input file(s) in the same folder when run. It can take extra arguments if required.
 3. Create `__init__.py` file in that folder that container *default* configuration for that benchmark. You typically need to specify only default
    prompt config in `GENERATION_ARGS` and evaluation / metric parameters. But if extra customization is needed for the generation, you can provide
-   a fully custom generation module. See [scicode](https://github.com/NVIDIA-NeMo/Skills/blob/main/nemo_skills/dataset/scicode/__init__.py) or [swe-bench](https://github.com/NVIDIA-NeMo/Skills/blob/main/nemo_skills/dataset/swe-bench/__init__.py) for examples of this.
+   a fully custom generation module. See [swe-bench](https://github.com/NVIDIA-NeMo/Skills/blob/main/nemo_skills/dataset/swe-bench/__init__.py) for an example of this.
 4. Create a new [evaluation class](https://github.com/NVIDIA-NeMo/Skills/blob/main/nemo_skills/evaluation/evaluator/__init__.py) (if cannot re-use existing one).
 5. Create a new [metrics class](https://github.com/NVIDIA-NeMo/Skills/blob/main/nemo_skills/evaluation/metrics/map_metrics.py) ( if cannot re-use existing one).
 

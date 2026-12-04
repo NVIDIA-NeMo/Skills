@@ -29,7 +29,6 @@
 #   - Shared-FS runtime/code visibility (head + workers see the same paths)
 #
 # Out of scope (raises NotImplementedError):
-#   - Sandbox judge containers
 #   - Server co-scheduling (vLLM/SGLang/TRT-LLM alongside the main job)
 #   - Heterogeneous tasks
 #   - Multi-command task groups

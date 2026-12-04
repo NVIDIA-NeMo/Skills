@@ -31,7 +31,7 @@ from omegaconf import DictConfig, ListConfig, OmegaConf
 from tqdm import tqdm
 from transformers import AutoTokenizer
 
-from nemo_skills.code_execution.sandbox import get_sandbox, sandbox_params
+from nemo_skills.code_execution import SANDBOX_REMOVED_MESSAGE
 from nemo_skills.evaluation.evaluator import (
     evaluate,
     get_evaluator_class,
@@ -40,7 +40,6 @@ from nemo_skills.evaluation.evaluator import (
 from nemo_skills.inference.litellm_hybrid_cache import StableLiteLLMCache
 from nemo_skills.inference.model import (
     ParallelThinkingConfig,
-    get_code_execution_model,
     get_model,
     get_parallel_thinking_model,
     get_tool_calling_model,
@@ -111,9 +110,6 @@ class GenerationTaskConfig:
 
     # Inference server configuration {server_params}
     server: dict = field(default_factory=dict)
-    # Sandbox configuration {sandbox_params}
-    sandbox: dict = field(default_factory=dict)
-    wait_for_sandbox: bool = False  # whether we need to wait for sandbox
     # Prompt configuration - path to yaml files
     start_assistant_response_key: str | None = None  # whether to start assistant response with this key
 
@@ -144,7 +140,7 @@ class GenerationTaskConfig:
     # useful to double check that your data can be loaded and prompt has what you expect
     dry_run: bool = False
 
-    # set to True if code execution needs to be supported
+    # code execution needed the code-execution sandbox, which has been removed: setting this to True fails
     code_execution: bool = False
     # Controls how many code executions are allowed in prompt (useful for models that support dynamically setting this)
     # if total_code_executions placeholder is not in the prompt, this parameter has no effect
@@ -152,8 +148,6 @@ class GenerationTaskConfig:
     # If (min,max) tuple, will be randomly sampled from random.randint(min_val, max_val) for each sample in a batch
     # useful to generate data with variable number of total_code_executions_in_prompt
     total_code_executions_in_prompt: Any = None
-    # When True, total_code_executions_in_prompt override model defaults
-    override_max_code_executions: bool = False
 
     # stop phrase for llms
     stop_phrase: str | None = None  # if None, will not add any extra stop phrase
@@ -168,7 +162,7 @@ class GenerationTaskConfig:
     #     - File class:    /abs/or/rel/path/to/provider.py::ClassName
     #
     #   Examples:
-    #     - ++tool_modules=["nemo_skills.mcp.servers.python_tool::PythonTool"]
+    #     - ++tool_modules=["nemo_skills.mcp.servers.tavily_search_tool::DirectTavilySearchTool"]
     #     - ++tool_modules=["/nemo_run/code/mcp/example_tool.py::ExampleTool","nemo_skills.mcp.servers.exa_tool::ExaTool"]
     tool_modules: list[str] | None = None
     #
@@ -176,8 +170,6 @@ class GenerationTaskConfig:
     #   Use dotted keys to set nested values (e.g., client_params.base_url).
     #
     #   Common patterns:
-    #     - Set PythonTool timeout knob:
-    #         ++tool_overrides.PythonTool.exec_timeout_s=30
     #     - Set an ExampleTool server-only arg:
     #         ++tool_overrides.ExampleTool.foo_argument='[TEST] '
     tool_overrides: dict | None = field(default_factory=dict)
@@ -188,14 +180,14 @@ class GenerationTaskConfig:
     #
     #   Example YAML configuration (config.yaml):
     #     schema_overrides:
-    #       PythonTool:
-    #         stateful_python_code_exec:
-    #           name: "python_executor"
-    #           description: "Evaluate Python code interactively"
+    #       ExaTool:
+    #         exa_websearch:
+    #           name: "web_search"
+    #           description: "Search the web"
     #           parameters:
-    #             code:
-    #               name: "script"
-    #               description: "Python code to execute"
+    #             query:
+    #               name: "search_query"
+    #               description: "What to search for"
     #
     #   To use this config with Hydra, launch your script with:
     #      --config-path /path/to/configs --config-name config
@@ -221,7 +213,7 @@ class GenerationTaskConfig:
     chunk_audio_threshold_sec: int = 30  # Duration in seconds for each audio chunk
 
     # Evaluation setup if requested. If eval_type is set to None, evaluation is skipped
-    eval_type: str | None = None  # "lean4-proof", "math", etc.
+    eval_type: str | None = None  # "math", etc.
     eval_config: dict = field(default_factory=dict)  # Config for the evaluator
 
     structured_output: str | None = None
@@ -256,6 +248,8 @@ class GenerationTaskConfig:
         if self.prompt_format == "ns":
             if self.prompt_config is None:
                 raise ValueError("prompt_config is required when prompt_format == 'ns'")
+        if self.code_execution:
+            raise ValueError(f"code_execution=True needs the code-execution sandbox. {SANDBOX_REMOVED_MESSAGE}")
         for param, default_value in self._get_disallowed_params():
             if getattr(self, param) != default_value:
                 raise ValueError(f"{param} must be {default_value}")
@@ -372,10 +366,7 @@ class GenerationTask:
             if self.hf_tokenizer is None:
                 raise ValueError("Tokenizer could not be initialized. Needed for counting prompt tokens.")
 
-        if self.cfg.code_execution:
-            self.extra_generate_params = self.prompt.get_code_execution_args()
-        else:
-            self.extra_generate_params = {}
+        self.extra_generate_params = {}
 
         # Setup evaluator if specified
         self.should_run_evaluation = self.cfg.eval_type is not None
@@ -428,8 +419,6 @@ class GenerationTask:
         return prompt
 
     def setup_llm(self):
-        self.sandbox = get_sandbox(**self.cfg.sandbox) if self.cfg.sandbox is not None else None
-
         # Determine data_dir for resolving relative paths (e.g., images, audio)
         # Always resolve relative to input file's parent directory
         if self.cfg.input_file:
@@ -467,15 +456,7 @@ class GenerationTask:
                 }
             )
 
-        if self.cfg.code_execution:
-            llm = get_code_execution_model(
-                **server_config,
-                tokenizer=self.tokenizer,
-                sandbox=self.sandbox,
-                data_dir=self.data_dir or "",
-                output_dir=output_dir,
-            )
-        elif self.cfg.tool_modules is not None:
+        if self.cfg.tool_modules is not None:
             llm = get_tool_calling_model(
                 **server_config,
                 tool_modules=self.cfg.tool_modules,
@@ -484,7 +465,6 @@ class GenerationTask:
                 max_tool_calls=self.cfg.max_tool_calls,
                 tokenizer=self.tokenizer,
                 require_tokenizer=self.cfg.inference.tokens_to_generate is not None,
-                additional_config={"sandbox": self.cfg.sandbox},
                 data_dir=self.data_dir or "",
                 output_dir=output_dir,
             )
@@ -796,10 +776,6 @@ class GenerationTask:
         if self.cfg.structured_output is not None:
             generation_params["response_format"] = STRUCTURED_OUTPUTS[self.cfg.structured_output]
 
-        if self.cfg.code_execution:
-            if self.cfg.override_max_code_executions and self.cfg.total_code_executions_in_prompt is not None:
-                generation_params["max_code_executions"] = data_point["total_code_executions"]
-
         result = await self.generate_with_semaphore(**generation_params)
 
         if self.cfg.count_prompt_tokens:
@@ -936,10 +912,6 @@ class GenerationTask:
         server_start_cmd = get_server_wait_cmd(server_address)
         subprocess.run(server_start_cmd, shell=True, check=True)
 
-    def wait_for_sandbox(self):
-        if self.cfg.wait_for_sandbox:
-            self.sandbox.wait_for_sandbox()
-
     def setup_litellm_cache(self):
         if self.cfg.enable_litellm_cache:
             # One cache per (output_file_name, chunk_id) pair
@@ -978,7 +950,6 @@ class GenerationTask:
                         output_path.unlink()
 
             self.wait_for_server()
-            self.wait_for_sandbox()
             asyncio.run(self.async_loop(data))
 
         if self.should_run_evaluation and self.evaluator is None:
@@ -1002,7 +973,6 @@ def generate(cfg: GenerationTaskConfig):
 HELP_MESSAGE = get_help_message(
     GenerationTaskConfig,
     server_params=server_params(),
-    sandbox_params=sandbox_params(),
 )
 
 

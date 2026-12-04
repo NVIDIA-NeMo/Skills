@@ -12,13 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Server and sandbox script classes for NeMo-Skills pipeline."""
+"""Server script classes for NeMo-Skills pipeline."""
 
 import logging
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Optional
 
-from nemo_skills.pipeline.utils.commands import sandbox_command
 from nemo_skills.pipeline.utils.scripts.base import BaseJobScript
 from nemo_skills.pipeline.utils.server import get_free_port, get_server_command
 from nemo_skills.utils import get_logger_name
@@ -100,50 +99,3 @@ class ServerScript(BaseJobScript):
     def get_address(self) -> str:
         """Get server address for client connections (hostname:port)."""
         return f"{self.hostname_ref()}:{self.port}"
-
-
-@dataclass(kw_only=True)
-class SandboxScript(BaseJobScript):
-    """Script for code execution sandbox container.
-
-    Attributes:
-        cluster_config: Cluster configuration dictionary
-        port: Sandbox port (allocated automatically if None)
-        keep_mounts: Whether to keep filesystem mounts (default: False, risky if True).
-        allocate_port: Whether to allocate port automatically (default: True)
-        log_prefix: Prefix for log files (default: "sandbox")
-    """
-
-    cluster_config: Dict
-    port: Optional[int] = None
-    keep_mounts: bool = False
-    allocate_port: bool = True
-    env_overrides: Optional[List[str]] = None
-
-    # Sandbox spans all group nodes (e.g., for multi-node generate jobs)
-    span_group_nodes: bool = True
-
-    log_prefix: str = field(default="sandbox", init=False)
-
-    def __post_init__(self):
-        if self.port is None and self.allocate_port:
-            self.port = get_free_port(strategy="random")
-            LOG.debug(f"Allocated port {self.port} for sandbox")
-        if self.port is None:
-            raise ValueError("SandboxScript requires `port` when allocate_port=False")
-
-        cmd, metadata = sandbox_command(
-            cluster_config=self.cluster_config,
-            port=self.port,
-        )
-
-        def build_cmd() -> Tuple[str, Dict]:
-            env = dict(metadata.get("environment", {}))
-            if self.env_overrides:
-                for override in self.env_overrides:
-                    key, value = override.split("=", 1)
-                    env[key] = value
-            return cmd, {"environment": env}
-
-        self.set_inline(build_cmd)
-        super().__post_init__()

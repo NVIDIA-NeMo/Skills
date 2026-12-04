@@ -20,7 +20,8 @@ ns start_server \
     --server_nodes 1
 ```
 
-If the model needs to execute code, add `--with_sandbox`
+Code execution has been removed from NeMo-Skills (the former `--with_sandbox` option now stops with an error).
+If the model needs to execute code, use [NeMo-Gym](https://github.com/NVIDIA-NeMo/Gym).
 
 You could also launch an interactive web chat application by adding `--launch_chat_interface`, for more details see the [Chat Interface documentation](chat_interface.md).
 
@@ -111,78 +112,6 @@ Click on :material-plus-circle: symbols in the snippet below to learn more detai
          2 + 2 = 4.
          ```
 
-=== "With code execution"
-
-    ``` python
-    from nemo_skills.code_execution.sandbox import get_sandbox
-    from nemo_skills.inference.model import get_code_execution_model
-    from nemo_skills.prompt.utils import get_prompt
-
-    sandbox = get_sandbox()  # localhost by default
-    llm = get_code_execution_model(
-        model="meta-llama/Llama-3.1-8B-Instruct",
-        server_type="vllm",
-        sandbox=sandbox,
-    )
-    system_message = ( # (1)!
-        "Environment: ipython\n\n"
-        "Use Python to solve this math problem."
-    )
-    prompt_obj = get_prompt( # (2)!
-        'generic/default',
-        code_tags='llama3',
-        system_message=system_message
-     )
-    prompt = prompt_obj.fill({'question': "What's 2 + 2?"})
-    print(prompt) # (3)!
-    output = await llm.generate_async(
-        prompt=prompt,
-        **prompt.get_code_execution_args() # (4)!
-     )
-    print(output["generation"]) # (5)!
-    ```
-
-    1.   8B model doesn't always follow these instructions, so using 70B or 405B for code execution is recommended.
-
-    2.   Here we use [generic/default](https://github.com/NVIDIA-NeMo/Skills/tree/main/nemo_skills/prompt/config/generic/default.yaml) config.
-
-         Note how we are updating system message on the previous line (you can also include it in the config directly).
-
-         See [nemo_skills/prompt/config](https://github.com/NVIDIA-NeMo/Skills/tree/main/nemo_skills/prompt/config) for more config options
-         or [create your own prompts](prompt-format.md)
-
-    3.   This should print
-
-         ```python-console
-         >>> print(prompt)
-         [
-            {'role': 'system', 'content': 'Environment: ipython\n\nUse Python to solve this math problem.'},
-            {'role': 'user', 'content': "What's 2 + 2?"}
-         ]
-         ```
-
-         If you don't want to use our prompt class, just create this object yourself
-
-    4.   `prompt.get_code_execution_args()` simply returns a dictionary with start/stop tokens,
-         so that we know when to stop LLM generation and how to format the output.
-
-         If you don't want to use our prompt class, just define those parameters directly.
-
-    5.   This should print
-         ```python-console
-         >>> print(output["generation"])
-         <|python_tag|>print(2 + 2)<|eom_id|><|start_header_id|>ipython<|end_header_id|>
-
-         completed
-         [stdout]
-         4
-         [/stdout]<|eot_id|><|start_header_id|>assistant<|end_header_id|>
-
-         The answer is 4.
-         ```
-
-         The "4" in the stdout is coming directly from Python interpreter running in the sandbox.
-
 If you want to use completions api, you can also provide `tokenizer` parameter to `get_prompt` and it will use
 tokenizer's chat template to format messages and return you a string.
 
@@ -191,5 +120,5 @@ You can learn more about how our prompt formatting works in the [prompt format d
 !!! note
 
     You can also use slurm config when launching a server. If you do that, add `host=<slurm node hostname>`
-    to the `get_model/sandbox` calls and define `NEMO_SKILLS_SSH_KEY_PATH` and `NEMO_SKILLS_SSH_SERVER` env vars
+    to the `get_model` call and define `NEMO_SKILLS_SSH_KEY_PATH` and `NEMO_SKILLS_SSH_SERVER` env vars
     to set the connection through ssh.

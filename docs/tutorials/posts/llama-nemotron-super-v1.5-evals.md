@@ -7,6 +7,12 @@ hide:
 
 # Reproducing Llama-Nemotron-Super-49B-V1.5 Evals
 
+!!! warning "SciCode evaluation no longer runs here"
+
+    SciCode evaluation relied on the code-execution sandbox, which has been removed from NeMo-Skills, so `ns eval`
+    now stops with an error for `scicode`. Drop it from the commands below, or run it in
+    [NeMo-Gym](https://github.com/NVIDIA-NeMo/Gym). The other benchmarks are unaffected.
+
 In this tutorial, we will reproduce the evals for the [Llama-3.3-Nemotron-Super-49B-v1.5](https://huggingface.co/nvidia/Llama-3_3-Nemotron-Super-49B-v1_5){target="_blank"} model using Nemo-Skills.
 For an introduction to the Nemo-Skills framework, we recommend going over [our introductory tutorial](../../basics/index.md).
 

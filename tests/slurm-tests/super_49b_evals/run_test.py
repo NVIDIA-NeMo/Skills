@@ -59,7 +59,7 @@ def eval_reasoning_on(workspace, cluster, expname_prefix, wandb_project):
         model=base_model,
         server_type="vllm",
         output_dir=f"{workspace}/reasoning_on",
-        benchmarks="scicode:4,math-500:4,aime24:4,aime25:4",
+        benchmarks="math-500:4,aime24:4,aime25:4",
         server_gpus=8,
         server_args="--max-num-seqs=1024",
         num_jobs=4,
@@ -164,7 +164,7 @@ def eval_reasoning_off(workspace, cluster, expname_prefix, wandb_project):
         model=base_model,
         server_type="vllm",
         output_dir=f"{workspace}/reasoning_off",
-        benchmarks="scicode:4,math-500:4,aime24:4,aime25:4",
+        benchmarks="math-500:4,aime24:4,aime25:4",
         num_jobs=1,
         server_gpus=8,
         server_args="--max-num-seqs=1024",
@@ -279,7 +279,7 @@ def main():
     args = parser.parse_args()
 
     prepare_data(
-        ctx=wrap_arguments("gpqa mmlu-pro hle livecodebench scicode math-500 aime24 aime25"),
+        ctx=wrap_arguments("gpqa mmlu-pro hle livecodebench math-500 aime24 aime25"),
     )
 
     setup(workspace=args.workspace, cluster=args.cluster, expname_prefix=args.expname_prefix)

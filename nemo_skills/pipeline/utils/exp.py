@@ -41,7 +41,6 @@ from nemo_skills.pipeline.utils.mounts import (
     get_mounts_from_config,
     get_unmounted_path,
     is_mounted_filepath,
-    normalize_mounts_list,
 )
 from nemo_skills.pipeline.utils.packager import (
     get_packager,
@@ -52,7 +51,7 @@ from nemo_skills.pipeline.utils.ray_executor import (
     RayJobConfig,
     get_ray_client,
 )
-from nemo_skills.pipeline.utils.server import get_free_port, get_server_command
+from nemo_skills.pipeline.utils.server import get_server_command
 from nemo_skills.utils import get_logger_name, remove_handlers
 
 LOG = logging.getLogger(get_logger_name(__file__))
@@ -115,15 +114,9 @@ def get_exp_handles(expname: str, ignore_finished=True, ignore_exp_not_exists=Tr
             raise ValueError(f"Experiment {expname} not found!")
 
 
-def get_sandbox_command(cluster_config):
-    if cluster_config["executor"] == "none":
-        return "python -m nemo_skills.code_execution.local_sandbox.local_sandbox_server"
-    return "/start-with-nginx.sh"
-
-
 @dataclass(kw_only=True)
 class CustomJobDetails(SlurmJobDetails):
-    # we have 1 srun per sub-task (e.g. server/sandbox/main), but only a single sbatch
+    # we have 1 srun per sub-task (e.g. server/main), but only a single sbatch
     srun_prefix: str = "main"
     sbatch_prefix: str = ""
 
@@ -462,7 +455,7 @@ def install_packages_wrap(cmd, installation_command: str | None = None):
 
 
 # TODO: this function has become too cumbersome to use with all recently added support
-#       we should make it simpler by perhaps removing separate logic for server/sandbox
+#       we should make it simpler by perhaps removing separate logic for server
 #       and supporting them through a list of cmds directly
 #       should also make heterogenous logic very clear and more robust
 #       and all parameters that can be list should be list for consistency
@@ -478,11 +471,6 @@ def add_task(
     log_dir=None,
     partition=None,
     account=None,
-    with_sandbox=False,
-    sandbox_container=None,
-    keep_mounts_for_sandbox=False,
-    sandbox_mounts: list[str] | None = None,
-    sandbox_port: int | None = None,
     server_config=None,
     n_servers: int = 1,
     reuse_code_exp: str | run.Experiment | None = None,
@@ -497,7 +485,6 @@ def add_task(
     installation_command: str | None = None,
     skip_hf_home_check: bool | None = None,
     dry_run: bool = False,
-    sandbox_env_overrides: list[str] | None = None,
     ray_template: str | None = None,
 ):
     """Wrapper for nemo-run exp.add to help setting up executors and dependencies.
@@ -521,7 +508,7 @@ def add_task(
     By default we will reuse the code of the first submitted experiment.
     If you want to avoid this, set `reuse_code=False`.
 
-    installation_command argument only affects "main" task, not server or sandbox.
+    installation_command argument only affects "main" task, not server.
     """
     MAX_TASK_NAME_LEN = 100
     if len(task_name) > MAX_TASK_NAME_LEN:
@@ -549,9 +536,6 @@ def add_task(
         if not cluster_config.get("cpu_partition"):
             num_gpus = 1
 
-    if sandbox_port is None:
-        sandbox_port = get_free_port(strategy="random")
-
     env_vars = get_env_variables(cluster_config)
     # If not explicitly set, resolve from cluster config
     if skip_hf_home_check is None:
@@ -572,12 +556,6 @@ def add_task(
     # NotImplementedError to fail fast. Distinct from `with_ray=True`, which runs
     # Ray inside a Slurm allocation rather than as the top-level scheduler.
     if cluster_config["executor"] == "ray":
-        if with_sandbox:
-            raise NotImplementedError(
-                "Ray executor does not support sandbox containers in this release. "
-                "Sandbox judge containers are out of scope for the initial Ray support. "
-                "Use cluster_config.executor='slurm' for sandbox workflows."
-            )
         if server_config is not None:
             raise NotImplementedError(
                 "Ray executor does not support co-scheduled servers (vLLM/SGLang/TRT-LLM) "
@@ -669,8 +647,7 @@ def add_task(
 
     het_group = 0
     het_group_indices = []
-    sandbox_needs_executor = with_sandbox and not with_ray
-    total_het_groups = (n_servers if server_config is not None else 0) + bool(cmd) + sandbox_needs_executor
+    total_het_groups = (n_servers if server_config is not None else 0) + bool(cmd)
 
     LOG.info("Adding a task with commands:")
 
@@ -743,17 +720,9 @@ def add_task(
             if cluster_config["executor"] != "slurm" and cur_tasks > 1:
                 cur_cmd = f"mpirun --allow-run-as-root -np {cur_tasks} bash -c {shlex.quote(cur_cmd)}"
             main_task_gpus = num_gpus if (server_config is None or num_nodes > 1) else 0
-            main_env_updates = {"NEMO_SKILLS_SANDBOX_PORT": sandbox_port}
+            main_env_updates = {}
             if with_ray:
                 main_env_updates["GPUS_PER_NODE"] = str(main_task_gpus)
-            if with_sandbox and with_ray:
-                main_env_updates.update(
-                    {
-                        "SANDBOX_PORT": str(sandbox_port),
-                        "SANDBOX_CONTAINER": sandbox_container or cluster_config["containers"]["sandbox"],
-                        "SANDBOX_COMMAND": get_sandbox_command(cluster_config),
-                    }
-                )
             with temporary_env_update(cluster_config, main_env_updates):
                 cur_cmd = install_packages_wrap(cur_cmd, installation_command)
                 commands.append(cur_cmd)
@@ -784,72 +753,6 @@ def add_task(
         het_group += 1
         LOG.info("Main command(s): %s", ", ".join(cmd))
 
-    # Then a sandbox if needed
-    if with_sandbox and with_ray:
-        LOG.info("Sandbox will be launched by the Ray template using SANDBOX_* environment variables.")
-    elif with_sandbox:
-        sandbox_env_updates = {
-            "LISTEN_PORT": sandbox_port,
-            "NGINX_PORT": sandbox_port,
-        }
-        if sandbox_env_overrides:
-            for override in sandbox_env_overrides:
-                key, value = override.split("=", 1)
-                sandbox_env_updates.setdefault(key, value)
-        current_env_vars = cluster_config.get("env_vars", []).copy()
-        for override in current_env_vars:
-            if "PYTHONPATH" in override:
-                if override.startswith("PYTHONPATH="):
-                    override = override[11:]
-                sandbox_env_updates["PYTHONPATH"] = override + ":/app"
-
-        with temporary_env_update(cluster_config, sandbox_env_updates):
-            commands.append(get_sandbox_command(cluster_config))
-            if sandbox_mounts is not None:
-                sandbox_exec_mounts = normalize_mounts_list(sandbox_mounts, allow_rw_mode=True)
-            else:
-                sandbox_exec_mounts = None if keep_mounts_for_sandbox else []
-            sandbox_executor = get_executor(
-                cluster_config=cluster_config,
-                container=sandbox_container or cluster_config["containers"]["sandbox"],
-                num_nodes=executors[0].nodes if cluster_config["executor"] == "slurm" else 1,
-                tasks_per_node=1,
-                gpus_per_node=0,
-                partition=partition,
-                account=account,
-                mounts=sandbox_exec_mounts,
-                dependencies=dependencies,
-                job_name=task_name,
-                log_dir=log_dir,
-                log_prefix="sandbox",
-                extra_package_dirs=extra_package_dirs,
-                sbatch_kwargs=sbatch_kwargs,
-                heterogeneous=heterogeneous,
-                het_group=het_group,
-                total_het_groups=total_het_groups,
-                overlap=True,
-                with_ray=False,
-                ray_template=ray_template,
-                # Allow the sandbox to survive individual worker crashes (e.g. SIGILL
-                # from libraries compiled for a different CPU). nemo-run hardcodes
-                # --kill-on-bad-exit=1 on every srun; appending =0 overrides it so
-                # that start-with-nginx.sh can restart crashed workers instead of
-                # srun killing the entire step.
-                # Also disable PMI/PMIx for the sandbox step. The sandbox runs a
-                # single SLURM task but spawns many child processes (uwsgi workers,
-                # IPython shells). On some clusters, PMIx can treat child crashes
-                # (e.g., SIGILL from native libraries) as fatal and cancel the
-                # entire step. Overriding --mpi=none avoids PMIx involvement for
-                # this sidecar step.
-                extra_srun_args=["--kill-on-bad-exit=0", "--mpi=none"],
-            )
-            executors.append(sandbox_executor)
-            het_group_indices.append(het_group)
-        het_group += 1
-        LOG.info("Sandbox command: %s", commands[-1])
-    else:
-        if sandbox_mounts or keep_mounts_for_sandbox:
-            raise ValueError("`sandbox_mounts` or `keep_mounts_for_sandbox` requires `with_sandbox=True`.")
     # If server wasn't added first (because client needs GPUs or server doesn't need GPUs), add it now
     if server_config is not None and not server_goes_first:
         add_server_tasks()

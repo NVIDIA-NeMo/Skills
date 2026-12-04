@@ -31,7 +31,6 @@ from nemo_skills.pipeline.utils.declarative import (
 )
 from nemo_skills.pipeline.utils.scripts import (
     GenerationClientScript,
-    SandboxScript,
     ServerScript,
 )
 from nemo_skills.utils import (
@@ -53,23 +52,18 @@ def _create_job_unified(
     generation_params: Dict,
     cluster_config: Dict,
     installation_command: Optional[str],
-    with_sandbox: bool,
     partition: Optional[str],
     account: Optional[str],
-    keep_mounts_for_sandbox: bool,
     task_name: str,
     log_dir: str,
-    sandbox_mounts: Optional[List[str]] = None,
     sbatch_kwargs: Optional[Dict] = None,
-    sandbox_env_overrides: Optional[List[str]] = None,
     main_container: Optional[str] = None,
-    sandbox_container: Optional[str] = None,
 ) -> List[CommandGroup]:
     """
     Create CommandGroups for n models (unified for n=1 and n>1).
 
     Structure:
-    - Group 0: Model 0 server + client + (optional sandbox)
+    - Group 0: Model 0 server + client
     - Group 1: Model 1 server (if n>1)
     - Group N: Model N server (if n>1)
 
@@ -82,12 +76,9 @@ def _create_job_unified(
         generation_params: Dict of parameters for generation (output_dir, etc.)
         cluster_config: Cluster configuration
         installation_command: Installation command to run before client
-        with_sandbox: Whether to include sandbox
         partition: Slurm partition
-        keep_mounts_for_sandbox: Whether to keep mounts for sandbox
         task_name: Name for the task
         log_dir: Directory for logs
-        sandbox_mounts: Mounts to pass only to the sandbox container
         sbatch_kwargs: Additional sbatch kwargs
 
     Returns:
@@ -138,26 +129,8 @@ def _create_job_unified(
             # No server for this model (pre-hosted)
             server_scripts.append(None)
 
-        # 2. Group 0 gets the client and sandbox
+        # 2. Group 0 gets the client
         if model_idx == 0:
-            # Create sandbox script (if with_sandbox)
-            sandbox_script = None
-            if with_sandbox:
-                sandbox_script = SandboxScript(
-                    cluster_config=cluster_config,
-                    keep_mounts=keep_mounts_for_sandbox,
-                    allocate_port=True,  # Always allocate port for sandbox
-                    env_overrides=sandbox_env_overrides,
-                )
-
-                sandbox_cmd = Command(
-                    script=sandbox_script,
-                    container=sandbox_container or cluster_config["containers"]["sandbox"],
-                    name=f"{task_name}_sandbox",
-                    mounts=sandbox_mounts,
-                )
-                components.append(sandbox_cmd)
-
             # Create client script with cross-component references to all servers
             client_script = GenerationClientScript(
                 output_dir=generation_params["output_dir"],
@@ -170,7 +143,6 @@ def _create_job_unified(
                 preprocess_cmd=generation_params.get("preprocess_cmd"),
                 postprocess_cmd=generation_params.get("postprocess_cmd"),
                 wandb_parameters=generation_params.get("wandb_parameters"),
-                with_sandbox=with_sandbox,
                 script=generation_params.get("script", "nemo_skills.inference.generate"),
                 requirements=generation_params.get("requirements"),
                 # Multi-server support (works for single and multi-model)
@@ -178,7 +150,6 @@ def _create_job_unified(
                 server_addresses_prehosted=generation_params.get("server_addresses_prehosted"),
                 model_names=generation_params.get("model_names"),
                 server_types=generation_params.get("server_types"),
-                sandbox=sandbox_script,
                 installation_command=installation_command,
             )
 
@@ -280,7 +251,6 @@ def generate(
         "Single value broadcasts to all models.",
     ),
     main_container: str | None = typer.Option(None, help="Override container image for the main generation client"),
-    sandbox_container: str | None = typer.Option(None, help="Override container image for the sandbox"),
     dependent_jobs: int = typer.Option(0, help="Specify this to launch that number of dependent jobs"),
     mount_paths: str | None = typer.Option(None, help="Comma separated list of paths to mount on the remote machine"),
     num_random_seeds: int | None = typer.Option(
@@ -330,20 +300,6 @@ def generate(
     rerun_done: bool | None = typer.Option(
         False, help="If True, will re-run jobs even if a corresponding '.done' file already exists"
     ),
-    with_sandbox: bool = typer.Option(False, help="If True, will start a sandbox container alongside this job"),
-    sandbox_env_overrides: List[str] | None = typer.Option(
-        None,
-        help="Extra environment variables for the sandbox container in KEY=VALUE format. "
-        "E.g., --sandbox-env-overrides NEMO_SKILLS_SANDBOX_BLOCK_NETWORK=1 to enable network blocking.",
-    ),
-    keep_mounts_for_sandbox: bool = typer.Option(
-        False,
-        help="If True, will keep the mounts for the sandbox container. Note that, it is risky given that sandbox executes LLM commands and could potentially lead to data loss. So, we advise not to use this unless absolutely necessary.",
-    ),
-    sandbox_mounts: List[str] | None = typer.Option(
-        None,
-        help="Mounts to pass only to the sandbox container. Supports src:dst[:ro|rw].",
-    ),
     check_mounted_paths: bool = typer.Option(False, help="Check if mounted paths are available on the remote machine"),
     log_samples: bool = typer.Option(
         False,
@@ -362,7 +318,7 @@ def generate(
     ),
     installation_command: str | None = typer.Option(
         None,
-        help="An installation command to run before main job. Only affects main task (not server or sandbox). "
+        help="An installation command to run before main job. Only affects main task (not server). "
         "You can use an arbitrary command here and we will run it on a single rank for each node. "
         "E.g. 'pip install my_package'",
     ),
@@ -400,8 +356,6 @@ def generate(
     extra_arguments = f"{' '.join(ctx.args)}"
     LOG.info("Starting generation job")
     LOG.info("Extra arguments that will be passed to the underlying script: %s", extra_arguments)
-    if (sandbox_mounts or keep_mounts_for_sandbox) and not with_sandbox:
-        raise ValueError("`sandbox_mounts` or `keep_mounts_for_sandbox` requires `with_sandbox=True`.")
     # Normalize model configuration to list
     models_list = pipeline_utils.normalize_models_config(model)
     num_models = len(models_list)
@@ -602,17 +556,12 @@ def generate(
                     generation_params=generation_params,
                     cluster_config=cluster_config,
                     installation_command=installation_command,
-                    with_sandbox=with_sandbox,
                     partition=partition,
                     account=account,
-                    keep_mounts_for_sandbox=keep_mounts_for_sandbox,
-                    sandbox_mounts=sandbox_mounts,
                     task_name=task_name,
                     log_dir=log_dir,
                     sbatch_kwargs=sbatch_kwargs,
-                    sandbox_env_overrides=sandbox_env_overrides,
                     main_container=main_container,
-                    sandbox_container=sandbox_container,
                 )
 
                 # Use unique internal job name for dependency tracking, but same task_name

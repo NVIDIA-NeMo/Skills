@@ -24,7 +24,7 @@ dynamic = ["version", "dependencies"]
 
 name = "nemo-skills-tools"
 description = "NeMo Skills tools runtime -- ToolManager and built-in tools without model-client dependencies"
-readme = {text = "NeMo Skills tools runtime for ToolManager and built-in tools such as DirectPythonTool. This Phase 1 package reuses the existing MCP/runtime module layout, so it may include some structural transitive dependencies beyond the absolute minimum, but it intentionally excludes model-client dependencies such as LiteLLM and OpenAI.", content-type = "text/plain"}
+readme = {text = "NeMo Skills tools runtime for ToolManager and built-in tools such as DirectTavilySearchTool. This Phase 1 package reuses the existing MCP/runtime module layout, so it may include some structural transitive dependencies beyond the absolute minimum, but it intentionally excludes model-client dependencies such as LiteLLM and OpenAI.", content-type = "text/plain"}
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",

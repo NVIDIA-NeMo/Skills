@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from nemo_skills.pipeline.utils.scripts.base import BaseJobScript
-from nemo_skills.pipeline.utils.scripts.server import SandboxScript, ServerScript
+from nemo_skills.pipeline.utils.scripts.server import ServerScript
 from nemo_skills.utils import get_server_wait_cmd
 
 DEFAULT_GYM_PATH = "/opt/Gym"
@@ -42,7 +42,6 @@ class NemoGymRolloutsScript(BaseJobScript):
         extra_arguments: Additional Hydra overrides passed to both ng_run and ng_collect_rollouts
         server: Optional ServerScript reference for policy model server
         server_address: Optional pre-hosted server address
-        sandbox: Optional SandboxScript reference for sandbox port
         gym_path: Path to NeMo Gym installation. If unset, resolve from importable nemo_gym package first,
             then fall back to the container default.
         policy_api_key: API key for policy server
@@ -56,7 +55,6 @@ class NemoGymRolloutsScript(BaseJobScript):
     extra_arguments: str = ""
     server: Optional["ServerScript"] = None
     server_address: Optional[str] = None
-    sandbox: Optional["SandboxScript"] = None
     gym_path: Optional[str] = None
     policy_api_key: str = "dummy"
     policy_model_name: Optional[str] = None
@@ -217,12 +215,7 @@ echo "=== Cleaning up ==="
 kill $NG_RUN_PID 2>/dev/null || true
 echo "Servers terminated."
 """
-            env_vars = {}
-            if self.sandbox is not None:
-                env_vars["NEMO_SKILLS_SANDBOX_HOST"] = self.sandbox.hostname_ref()
-                env_vars["NEMO_SKILLS_SANDBOX_PORT"] = str(self.sandbox.port)
-
-            return cmd.strip(), {"environment": env_vars}
+            return cmd.strip(), {"environment": {}}
 
         self.set_inline(build_cmd)
         super().__post_init__()

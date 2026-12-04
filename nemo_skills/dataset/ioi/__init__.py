@@ -16,11 +16,6 @@
 GENERATION_ARGS = "++prompt_config=generic/default ++eval_type=ioi"
 METRICS_TYPE = "ioi"
 
-# environment variables required by this benchmark
-SANDBOX_ENV_VARS = [
-    "UWSGI_PROCESSES=1024",
-    "UWSGI_CPU_AFFINITY=8",
-    "UWSGI_CHEAPER=1023",
-    "NUM_WORKERS=1",
-    "STATEFUL_SANDBOX=0",
-]
+# evaluation ran generated code in the code-execution sandbox, which has been removed:
+# `ns eval` stops with a pointer to NeMo-Gym
+REQUIRES_SANDBOX = True

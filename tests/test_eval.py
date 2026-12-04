@@ -91,65 +91,6 @@ def test_eval_client_script_uses_slurm_master_ref_for_self_hosted_single_group(m
     assert "++server.port=53587" in captured["extra_arguments"]
 
 
-def test_prepare_eval_commands_propagates_cli_with_sandbox_to_generation_cmd(monkeypatch):
-    """Ensure `--with-sandbox` is treated as an override when building eval commands.
-
-    Previously, if a benchmark had `REQUIRES_SANDBOX` unset and the user passed
-    `--with-sandbox`, the sandbox sidecar was still launched because `add_task()`
-    ORed the two flags together. This checks that the prepared eval generation
-    unit keeps `with_sandbox=True` all the way into `get_generation_cmd`.
-    """
-    benchmark_args = eval_utils.BenchmarkArgs(
-        name="aime25",
-        input_file="/tmp/aime25.jsonl",
-        generation_args="",
-        judge_args="",
-        judge_pipeline_args={},
-        requires_sandbox=False,
-        keep_mounts_for_sandbox=False,
-        generation_module="nemo_skills.inference.generate",
-        num_samples=0,
-        num_chunks=None,
-        eval_subfolder="eval-results/aime25",
-    )
-
-    monkeypatch.setattr(eval_utils, "add_default_args", lambda *args, **kwargs: [benchmark_args])
-    monkeypatch.setattr(eval_utils.pipeline_utils, "get_remaining_jobs", lambda **kwargs: {None: [None]})
-
-    captured = {}
-
-    def fake_get_generation_cmd(*args, **kwargs):
-        captured["with_sandbox"] = kwargs["with_sandbox"]
-        return "echo generation"
-
-    monkeypatch.setattr("nemo_skills.pipeline.utils.scripts.eval.get_generation_cmd", fake_get_generation_cmd)
-
-    _, job_batches = eval_utils.prepare_eval_commands(
-        cluster_config={"executor": "none"},
-        benchmarks_or_groups="aime25",
-        split=None,
-        num_jobs=1,
-        starting_seed=0,
-        output_dir="/tmp/out",
-        num_chunks=None,
-        chunk_ids=None,
-        rerun_done=False,
-        extra_arguments="",
-        data_dir=None,
-        exclusive=False,
-        with_sandbox=True,
-        keep_mounts_for_sandbox=False,
-        wandb_parameters=None,
-        eval_requires_judge=False,
-    )
-
-    units = [vars(unit).copy() for unit in job_batches[0][0]]
-    client_script = EvalClientScript(units=units)
-    client_script.inline()
-
-    assert captured["with_sandbox"] is True
-
-
 def test_resolve_child_sbatch_kwargs_inherits_or_overrides():
     parent = {"segment": 4, "qos": "batch"}
 
@@ -196,8 +137,6 @@ def test_eval_summarize_sbatch_kwargs_and_account(
             generation_args="",
             judge_args="",
             judge_pipeline_args={},
-            requires_sandbox=False,
-            keep_mounts_for_sandbox=False,
             generation_module="nemo_skills.inference.generate",
             num_samples=0,
             num_chunks=None,
@@ -240,8 +179,6 @@ def test_eval_judge_sbatch_kwargs_override(monkeypatch, tmp_path):
             generation_args="",
             judge_args="++judge=True",
             judge_pipeline_args={},
-            requires_sandbox=False,
-            keep_mounts_for_sandbox=False,
             generation_module="nemo_skills.inference.generate",
             num_samples=0,
             num_chunks=None,

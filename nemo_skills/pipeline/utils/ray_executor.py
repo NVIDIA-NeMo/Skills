@@ -34,7 +34,6 @@ Supported in this release:
 - Shared-FS runtime/code visibility
 
 Out of scope (the routing layer raises ``NotImplementedError``):
-- Sandbox judge containers
 - Server co-scheduling (vLLM/SGLang lifecycle alongside main job)
 - Heterogeneous tasks
 - Multi-command task groups

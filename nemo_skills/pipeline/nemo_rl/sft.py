@@ -403,7 +403,7 @@ def sft_nemo_rl(
     ),
     installation_command: str | None = typer.Option(
         None,
-        help="An installation command to run before main job. Only affects main task (not server or sandbox). "
+        help="An installation command to run before main job. Only affects main task (not server). "
         "You can use an arbitrary command here and we will run it on a single rank for each node. "
         "E.g. 'pip install my_package'",
     ),
@@ -536,7 +536,6 @@ def sft_nemo_rl(
                     task_dependencies=[prev_task] if prev_task is not None else None,
                     sbatch_kwargs=sbatch_kwargs,
                     heterogeneous=True if server_config is not None else False,
-                    with_sandbox=False,
                     with_ray=True,
                     installation_command=installation_command,
                     skip_hf_home_check=skip_hf_home_check,

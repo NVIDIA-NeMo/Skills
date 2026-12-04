@@ -115,7 +115,6 @@ def test_vllm_generate_seeds():
         f"    --server_nodes 1 "
         f"    --server_args '--enforce-eager' "
         f"    --num_random_seeds {num_seeds} "
-        f"    --with_sandbox "
         f"    --input_file=/nemo_run/code/nemo_skills/dataset/gsm8k/test.jsonl "
         f"    ++eval_type=math "
         f"    ++prompt_config=generic/math "

@@ -36,8 +36,7 @@ from nemo_skills.pipeline.utils.exp import (
     get_packaging_job_key,
     tunnel_hash,
 )
-from nemo_skills.pipeline.utils.mounts import get_mounts_from_config, is_mounted_filepath, normalize_mounts_list
-from nemo_skills.pipeline.utils.scripts import SandboxScript
+from nemo_skills.pipeline.utils.mounts import get_mounts_from_config, is_mounted_filepath
 from nemo_skills.pipeline.utils.server import wrap_python_path
 from nemo_skills.utils import get_logger_name
 
@@ -45,19 +44,18 @@ from nemo_skills.utils import get_logger_name
 Simplified declarative pipeline system using Command with run.Script objects.
 
 Basic Example (Single job with multiple commands):
-    from nemo_skills.pipeline.utils.scripts import ServerScript, SandboxScript, GenerationClientScript
+    from nemo_skills.pipeline.utils.scripts import ServerScript, GenerationClientScript
     from nemo_skills.pipeline.utils.declarative import Command, CommandGroup, HardwareConfig, Pipeline
 
-    # Create Script objects for server and sandbox
+    # Create Script objects for the server and the client
     # Scripts handle port allocation, cross-component references, and command building
     server_script = ServerScript(
         server_type="vllm",
         model_path="Qwen/Qwen2.5-Math-7B-Instruct",
         server_args="--tensor-parallel-size 1"
     )
-    sandbox_script = SandboxScript()
 
-    # Create generation client that references server and sandbox
+    # Create generation client that references the server
     # Cross-component references (hostname_ref, port) are resolved at runtime
     client_script = GenerationClientScript(
         output_dir="/results/inference",
@@ -65,18 +63,15 @@ Basic Example (Single job with multiple commands):
         servers=[server_script],  # References server for hostname/port
         model_names=["Qwen/Qwen2.5-Math-7B-Instruct"],
         server_types=["vllm"],
-        sandbox=sandbox_script,  # References sandbox for port
-        with_sandbox=True,
     )
 
     # Wrap Scripts in Commands with container and resource info
     server = Command(script=server_script, container="vllm", name="server")
-    sandbox = Command(script=sandbox_script, container="nemo-skills", name="sandbox")
     client = Command(script=client_script, container="nemo-skills", name="client")
 
     # Group them together (they run in one SLURM job)
     inference_group = CommandGroup(
-        commands=[server, sandbox, client],
+        commands=[server, client],
         hardware=HardwareConfig(partition="batch", num_gpus=1),
         name="inference"
     )
@@ -90,7 +85,7 @@ Basic Example (Single job with multiple commands):
     pipeline.run()
 
 Advanced Example (Multiple jobs with dependencies and heterogeneous components):
-    from nemo_skills.pipeline.utils.scripts import ServerScript, SandboxScript, GenerationClientScript
+    from nemo_skills.pipeline.utils.scripts import ServerScript, GenerationClientScript
     from nemo_run import Script
 
     log_dir = "/experiments/full_pipeline/logs"
@@ -126,21 +121,17 @@ Advanced Example (Multiple jobs with dependencies and heterogeneous components):
         model_path="Qwen/Qwen2.5-Math-7B-Instruct",
         server_args="--tensor-parallel-size 1"
     )
-    sandbox_8b = SandboxScript()
     client_8b = GenerationClientScript(
         output_dir="/results/eval_8b",
         extra_arguments="++prompt_config=math",
         servers=[server_8b],
         model_names=["Qwen/Qwen2.5-Math-7B-Instruct"],
         server_types=["vllm"],
-        sandbox=sandbox_8b,
-        with_sandbox=True,
     )
 
     group_8b = CommandGroup(
         commands=[
             Command(script=server_8b, container="vllm", name="server_8b"),
-            Command(script=sandbox_8b, container="nemo-skills", name="sandbox_8b"),
             Command(script=client_8b, container="nemo-skills", name="eval_8b"),
         ],
         hardware=HardwareConfig(partition="batch", num_gpus=1),
@@ -154,21 +145,17 @@ Advanced Example (Multiple jobs with dependencies and heterogeneous components):
         model_path="Qwen/Qwen2.5-Math-32B-Instruct",
         server_args="--tensor-parallel-size 4"
     )
-    sandbox_32b = SandboxScript()
     client_32b = GenerationClientScript(
         output_dir="/results/eval_32b",
         extra_arguments="++prompt_config=math",
         servers=[server_32b],
         model_names=["Qwen/Qwen2.5-Math-32B-Instruct"],
         server_types=["vllm"],
-        sandbox=sandbox_32b,
-        with_sandbox=True,
     )
 
     group_32b = CommandGroup(
         commands=[
             Command(script=server_32b, container="vllm", name="server_32b"),
-            Command(script=sandbox_32b, container="nemo-skills", name="sandbox_32b"),
             Command(script=client_32b, container="nemo-skills", name="eval_32b"),
         ],
         hardware=HardwareConfig(partition="batch", num_gpus=4),
@@ -295,19 +282,14 @@ class Command:
 
         # Build execution config from Script fields.
         # Mounts priority: explicit Command.mounts > keep_mounts logic > default (inherit).
-        # For SandboxScript, keep_mounts=False (the safe default) maps to mounts=[]
-        # so the sandbox container has no access to cluster filesystems.
+        # keep_mounts=False maps to mounts=[], so the container has no access to cluster filesystems.
         # keep_mounts=True maps to mounts=None, which inherits cluster mounts.
         # keep_mounts is propagated separately so Stage B (_create_executor) can
         # honor the isolation request even when Command.mounts is an explicit list
         # (in which case Stage A's resolved_mounts alone loses that signal).
         keep_mounts = getattr(self.script, "keep_mounts", True)
         if self.mounts is not None:
-            if isinstance(self.script, SandboxScript):
-                resolved_mounts = normalize_mounts_list(self.mounts, allow_rw_mode=True)
-                keep_mounts = False
-            else:
-                resolved_mounts = self.mounts
+            resolved_mounts = self.mounts
         else:
             resolved_mounts = None if keep_mounts else []
 
@@ -639,7 +621,7 @@ class Pipeline:
         # Check if the script should span all nodes from the group's HardwareConfig.
         # Scripts with span_group_nodes=True (e.g., ServerScript) use the group's num_nodes.
         # Scripts with span_group_nodes=False (default) run on 1 node - important for multi-node
-        # setups with --overlap where client/sandbox should only run on the master node.
+        # setups with --overlap where the client should only run on the master node.
         span_group_nodes = getattr(command.script, "span_group_nodes", False)
         num_nodes = 1
         if span_group_nodes and hardware and hardware.num_nodes is not None:
@@ -678,21 +660,6 @@ class Pipeline:
         else:
             mounts = None
 
-        # Sandbox-specific srun overrides: allow the sandbox to survive individual
-        # worker crashes (e.g. SIGILL from libraries compiled for a different CPU).
-        # nemo-run hardcodes --kill-on-bad-exit=1 on every srun; appending =0
-        # overrides it so that start-with-nginx.sh can restart crashed workers
-        # instead of srun killing the entire step.
-        extra_srun_args = None
-        if isinstance(command.script, SandboxScript):
-            # Also disable PMI/PMIx for the sandbox step. The sandbox runs a
-            # single SLURM task but spawns many child processes (uwsgi workers,
-            # IPython shells). On some clusters, PMIx can treat child crashes
-            # (e.g., SIGILL from native libraries) as fatal and cancel the
-            # entire step. Overriding --mpi=none avoids PMIx involvement for
-            # this sidecar step.
-            extra_srun_args = ["--kill-on-bad-exit=0", "--mpi=none"]
-
         with env_context:
             return get_executor(
                 cluster_config=cluster_config,
@@ -713,7 +680,6 @@ class Pipeline:
                 with_ray=self.with_ray,
                 sbatch_kwargs=hardware.sbatch_kwargs,
                 dependencies=dependencies,
-                extra_srun_args=extra_srun_args,
             )
 
     def _plan_and_add_job(
@@ -788,7 +754,7 @@ class Pipeline:
         # IMPORTANT: For single-group jobs with multiple components (overlap),
         # nemo-run effectively uses the FIRST executor to determine the SLURM allocation
         # (sbatch nodes/gpus/ntasks-per-node). Components that only need to run on the
-        # master node (e.g., Gym client, sandbox) set span_group_nodes=False which would
+        # master node (e.g., Gym client) set span_group_nodes=False which would
         # request 1 node if they appear first. That leads to allocating only 1 node even
         # when a later component (e.g., multi-node vLLM servers) needs >1 nodes.
         #
@@ -837,7 +803,7 @@ class Pipeline:
 
             # Always use group.name for SLURM job name (consistent across all components)
             # The group name is set to task_name in generate.py, without component suffixes
-            # Component names (like {task_name}_server, {task_name}_sandbox) are only used for log_prefix
+            # Component names (like {task_name}_server) are only used for log_prefix
             job_name_for_slurm = group.name
 
             executor = self._create_executor(

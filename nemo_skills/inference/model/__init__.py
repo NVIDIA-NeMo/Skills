@@ -32,9 +32,6 @@ from .azure import AzureOpenAIModel
 
 # Base classes
 from .base import BaseModel
-
-# Code execution
-from .code_execution import CodeExecutionConfig, CodeExecutionWrapper
 from .context_retry import ContextLimitRetryConfig
 from .gemini import GeminiModel
 from .megatron import MegatronModel
@@ -90,15 +87,6 @@ def get_model(server_type, tokenizer=None, model_class: str | None = None, **kwa
         if kwargs.get("context_limit_retry_strategy", None) is not None:
             raise ValueError("context_limit_retry_strategy is not supported for trtllm")
     return loaded_class(tokenizer=tokenizer, **kwargs)
-
-
-def get_code_execution_model(server_type, tokenizer=None, code_execution=None, sandbox=None, **kwargs):
-    """A helper function to make it easier to set server through cmd."""
-    model = get_model(server_type=server_type, tokenizer=tokenizer, require_tokenizer=True, **kwargs)
-    if code_execution is None:
-        code_execution = {}
-    code_execution_config = CodeExecutionConfig(**code_execution)
-    return CodeExecutionWrapper(model=model, sandbox=sandbox, config=code_execution_config)
 
 
 def get_parallel_thinking_model(

@@ -17,7 +17,7 @@ NeMo Evaluator (https://github.com/NVIDIA-NeMo/Evaluator) is a powerful
 evaluation framework (external to NeMo-Skills) featuring numerous harnesses
 with advanced configurability and uniform control (independent of harnesses via
 request-response adapters). This module leverages both its advantages and the
-capabilities of NeMo-Skills w.r.t. advanced orchestration, sandboxing etc.
+capabilities of NeMo-Skills w.r.t. advanced orchestration etc.
 
 ### Architecture Overview:
 
@@ -130,14 +130,6 @@ def nemo_evaluator(
     mount_paths: str = typer.Option(None, help="Comma separated list of paths to mount on the remote machine"),
     log_dir: str = typer.Option(None, help="Custom location for logs"),
     exclusive: bool = typer.Option(False, help="If set will add exclusive flag to the slurm job."),
-    with_sandbox: bool = typer.Option(False, help="If True, will start a sandbox container alongside this job"),
-    keep_mounts_for_sandbox: bool = typer.Option(
-        False,
-        help=(
-            "If True, will keep the mounts for the sandbox container. Risky; sandbox executes LLM commands and "
-            "could potentially lead to data loss."
-        ),
-    ),
     # Optional self-hosted server (declarative) ? if server_type is set, a server will be co-scheduled
     server_type: Optional[str] = typer.Option(
         None,

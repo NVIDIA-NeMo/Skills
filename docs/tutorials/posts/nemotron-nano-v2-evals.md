@@ -7,6 +7,12 @@ hide:
 
 # Reproducing NVIDIA-Nemotron-Nano-9B-v2 Evals
 
+!!! warning "SciCode evaluation no longer runs here"
+
+    SciCode evaluation relied on the code-execution sandbox, which has been removed from NeMo-Skills, so `ns eval`
+    now stops with an error for `scicode`. Drop it from the commands below, or run it in
+    [NeMo-Gym](https://github.com/NVIDIA-NeMo/Gym). The other benchmarks are unaffected.
+
 In this tutorial, we will reproduce the evals for the [NVIDIA-Nemotron-Nano-9B-v2](https://huggingface.co/nvidia/NVIDIA-Nemotron-Nano-9B-v2){target="_blank"} model using Nemo-Skills.
 For an introduction to the Nemo-Skills framework, we recommend going over [our introductory tutorial](../../basics/index.md).
 

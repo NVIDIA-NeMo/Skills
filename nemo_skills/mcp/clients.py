@@ -318,13 +318,13 @@ class MCPClient(metaclass=MCPClientMeta):
     ```python
     client = MCPStdioClient(
         command="python",
-        args=["-m", "nemo_skills.mcp.servers.python_tool"],
-        hide_args={"execute": ["session_id", "timeout"]},
+        args=["-m", "my_package.my_mcp_server"],
+        hide_args={"search": ["api_key"]},
     )
     tools = await client.list_tools()
     # Manual sanitize is not required; hidden keys are pruned automatically
     # when calling tools.
-    result = await client.call_tool("execute", {"code": "print(1)", "timeout": 999})
+    result = await client.call_tool("search", {"query": "NeMo-Gym", "api_key": "ignored"})
     ```
 
     """
@@ -415,7 +415,7 @@ class MCPStdioClient(MCPClient):
 
     Args:
         command: Executable to launch (e.g., "python").
-        args: Command-line arguments (e.g., ["-m", "nemo_skills.mcp.servers.python_tool"]).
+        args: Command-line arguments (e.g., ["-m", "nemo_skills.mcp.servers.exa_tool"]).
 
     Behavior:
     - list_tools() fetches tool metadata from the running stdio server.
@@ -428,9 +428,9 @@ class MCPStdioClient(MCPClient):
 
     Example (manual usage):
     ```python
-    client = MCPStdioClient(command="python", args=["-m", "nemo_skills.mcp.servers.python_tool"])
+    client = MCPStdioClient(command="python", args=["-m", "nemo_skills.mcp.servers.exa_tool"])
     tools = await client.list_tools()
-    result = await client.call_tool("execute", {"code": "print(1)"})
+    result = await client.call_tool("exa_websearch", {"query": "NeMo-Gym"})
     ```
     """
 

@@ -131,23 +131,12 @@ def prepare_data(
     reuse_code: bool = typer.Option(True, help="Whether to reuse code from previous experiments"),
     reuse_code_exp: str = typer.Option(None, help="Experiment to reuse code from"),
     config_dir: str = typer.Option(None, help="Custom cluster config directory"),
-    with_sandbox: bool = typer.Option(False, help="Start a sandbox container alongside"),
-    keep_mounts_for_sandbox: bool = typer.Option(
-        False,
-        help="If True, will keep the mounts for the sandbox container. Note that, it is risky given that "
-        "sandbox executes LLM commands and could potentially lead to data loss. "
-        "So, we advise not to use this unless absolutely necessary.",
-    ),
-    sandbox_mounts: List[str] = typer.Option(
-        None,
-        help="Mounts to pass only to the sandbox container. Supports src:dst[:ro|rw].",
-    ),
     log_dir: str = typer.Option(None, help="Custom location for slurm logs"),
     exclusive: bool | None = typer.Option(None, help="If set will add exclusive flag to the slurm job."),
     check_mounted_paths: bool = typer.Option(False, help="Check mounted paths availability"),
     installation_command: str | None = typer.Option(
         None,
-        help="An installation command to run before main job. Only affects main task (not server or sandbox). "
+        help="An installation command to run before main job. Only affects main task (not server). "
         "You can use an arbitrary command here and we will run it on a single rank for each node. "
         "E.g. 'pip install my_package'",
     ),
@@ -255,9 +244,6 @@ def prepare_data(
         reuse_code=reuse_code,
         reuse_code_exp=reuse_code_exp,
         config_dir=config_dir,
-        with_sandbox=with_sandbox,
-        keep_mounts_for_sandbox=keep_mounts_for_sandbox,
-        sandbox_mounts=sandbox_mounts,
         log_dir=log_dir,
         exclusive=exclusive,
         check_mounted_paths=check_mounted_paths,

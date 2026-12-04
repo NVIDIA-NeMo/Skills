@@ -19,7 +19,7 @@ from typing import Dict, List, Optional, Tuple
 
 from nemo_skills.pipeline.utils.generation import get_generation_cmd
 from nemo_skills.pipeline.utils.scripts.base import BaseJobScript
-from nemo_skills.pipeline.utils.scripts.server import SandboxScript, ServerScript
+from nemo_skills.pipeline.utils.scripts.server import ServerScript
 
 
 @dataclass(kw_only=True)
@@ -27,10 +27,10 @@ class GenerationClientScript(BaseJobScript):
     """Script for LLM generation/inference client.
 
     This script wraps generation command builders and provides:
-    - Cross-component references to multiple servers and sandbox
+    - Cross-component references to multiple servers
     - Lazy command building for runtime hostname resolution
     - Type-safe generation configuration
-    - Environment variable handling for sandbox/server communication
+    - Environment variable handling for server communication
 
     Attributes:
         output_dir: Directory for output files
@@ -43,13 +43,11 @@ class GenerationClientScript(BaseJobScript):
         preprocess_cmd: Command to run before generation (optional)
         postprocess_cmd: Command to run after generation (optional)
         wandb_parameters: WandB logging configuration (optional)
-        with_sandbox: Whether sandbox is enabled
         script: Module or file path for generation script
         servers: List of ServerScript references (None for pre-hosted servers)
         server_addresses_prehosted: Addresses for pre-hosted servers
         model_names: Model names for multi-model generation (optional)
         server_types: Server types for multi-model generation (optional)
-        sandbox: Reference to SandboxScript (optional)
         log_prefix: Prefix for log files (default: "main")
     """
 
@@ -63,7 +61,6 @@ class GenerationClientScript(BaseJobScript):
     preprocess_cmd: Optional[str] = None
     postprocess_cmd: Optional[str] = None
     wandb_parameters: Optional[Dict] = None
-    with_sandbox: bool = False
     script: str = "nemo_skills.inference.generate"
     requirements: Optional[list[str]] = None
 
@@ -72,16 +69,12 @@ class GenerationClientScript(BaseJobScript):
     server_addresses_prehosted: Optional[List[str]] = None
     model_names: Optional[List[str]] = None
     server_types: Optional[List[str]] = None
-    sandbox: Optional["SandboxScript"] = None
 
     log_prefix: str = field(default="main", init=False)
 
     def __post_init__(self):
         def build_cmd() -> Tuple[str, Dict]:
             env_vars = {}
-
-            if self.sandbox:
-                env_vars["NEMO_SKILLS_SANDBOX_PORT"] = str(self.sandbox.port)
 
             server_addresses = None
             if self.servers is not None:
@@ -104,7 +97,6 @@ class GenerationClientScript(BaseJobScript):
                 preprocess_cmd=self.preprocess_cmd,
                 postprocess_cmd=self.postprocess_cmd,
                 wandb_parameters=self.wandb_parameters,
-                with_sandbox=self.with_sandbox,
                 script=self.script,
                 requirements=self.requirements,
                 server_addresses=server_addresses,

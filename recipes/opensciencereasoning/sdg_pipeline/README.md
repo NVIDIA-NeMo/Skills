@@ -38,7 +38,7 @@ This folder provides templates, prompts, and scripts for the automated pipeline 
 - **Base pipeline**: [`configs/pipelines/base.yaml`](configs/pipelines/base.yaml) describes the default open-question flow with ground-truth answers available, no tool usage, and the [`boxed`](../../../nemo_skills/prompt/config/generic/general-boxed.yaml) prompt.
 - **Settings overrides** (under [`configs/settings/`](configs/settings/)) layer small, reusable tweaks. Reference them with or without the `.yaml` suffix:
   - `without_gt` — route the pipeline through solution generation + majority voting to estimate ground truth answer.
-  - `python_enabled` — enable Python tool and sandbox execution.
+  - `python_enabled` — enable Python tool and sandbox execution. The code-execution sandbox has been removed from NeMo-Skills, so this setting now stops with an error; please use [NeMo-Gym](https://github.com/NVIDIA-NeMo/Gym) for code execution.
   - `mcq_4_options` — switch to the [`eval/aai/mcq-4choices`](../../../nemo_skills/prompt/config/eval/aai/mcq-4choices.yaml) prompt for generation.
   - `mcq_10_options` — switch to the [`eval/aai/mcq-10choices`](../../../nemo_skills/prompt/config/eval/aai/mcq-10choices.yaml) prompt for generation.
   - `seed_data` — trim the pipeline to the [Seed Data Flow](#seed-data-flow) used to generate seed datasets. It assumes the dataset has GT answers if not explicitly specified `without_gt`.
