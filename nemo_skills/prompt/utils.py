@@ -204,20 +204,6 @@ class Prompt:
         user_message = self.config.user.format(examples=examples, **input_dict)
         return user_message
 
-    def get_code_execution_args(self):
-        """Returns the code execution arguments."""
-        if self.config.code_tags is None:
-            raise ValueError(
-                "Please provide 'code_tags' in your prompt configuration before calling get_code_execution_args()."
-            )
-        return {
-            "code_begin": self.config.code_tags.code_begin,
-            "code_end": self.config.code_tags.code_end,
-            "code_output_begin": self.config.code_tags.code_output_begin,
-            "code_output_end": self.config.code_tags.code_output_end,
-            "code_output_format": self.config.code_tags.code_output_format,
-        }
-
     def format_assistant_response(
         self, content: str, thinking: str | None = None, chat_template_kwargs: dict | None = None
     ) -> str:

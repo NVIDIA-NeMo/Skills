@@ -12,21 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import asyncio
 import json
 import logging
-import shlex
 import shutil
 import subprocess
 import sys
-import textwrap
-from contextlib import asynccontextmanager
-from dataclasses import field
 from typing import Any, Dict, List, Tuple
 
-import httpx
-
-from nemo_skills.code_execution.sandbox import Sandbox, get_sandbox
+from nemo_skills.code_execution import SANDBOX_REMOVED_MESSAGE
 from nemo_skills.evaluation.evaluator.base import BaseEvaluatorConfig
 from nemo_skills.evaluation.evaluator.code import preprocess_code
 from nemo_skills.utils import get_logger_name, nested_dataclass
@@ -38,87 +31,11 @@ LIVECODEBENCH_GIT_URL = "git+https://github.com/wasiahmad/livecodebench.git"
 
 @nested_dataclass(kw_only=True)
 class LiveCodeBenchEvaluatorConfig(BaseEvaluatorConfig):
-    sandbox: dict = field(default_factory=lambda: {"sandbox_type": "local"})
     language: str = "python"  # use either "python" or "cpp"
     test_file: str = None
-    interpreter: str = "python"  # use either "python" or "pypy3"
+    interpreter: str = "python"  # only "python": "pypy3" needed the removed code-execution sandbox
     timeout: int = 6
     num_processes: int = 12
-    timeout_buffer: int = 60
-    num_retries: int = 3
-
-
-@asynccontextmanager
-async def sandbox_context(config: dict):
-    """Provides a managed sandbox instance."""
-    sandbox = get_sandbox(**config)
-    try:
-        yield sandbox
-    finally:
-        LOG.info("Closing sandbox...")
-        await sandbox.close()
-
-
-async def execute_in_sandbox_with_retries(
-    sandbox: Sandbox,
-    num_retries: int,
-    *args,
-    **kwargs,
-) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """
-    Executes a command in the sandbox, retrying on network errors.
-
-    Uses exponential backoff for delays between retries.
-    """
-    last_exception = None
-    for attempt in range(num_retries):
-        try:
-            return await sandbox.execute_code(*args, **kwargs)
-        except httpx.NetworkError as e:
-            last_exception = e
-            if attempt == num_retries - 1:
-                break
-
-            wait_time = 2**attempt
-            LOG.warning(
-                f"Sandbox connection error (attempt {attempt + 1}/{num_retries}): {e}. "
-                f"Retrying in {wait_time} second(s)..."
-            )
-            await asyncio.sleep(wait_time)
-
-    LOG.error(f"All {num_retries} sandbox connection attempts failed.")
-    raise last_exception
-
-
-async def is_sandbox_available(sandbox_config: dict) -> bool:
-    """
-    Checks if the sandbox service is running, accessible, and can execute commands.
-
-    This function verifies sandbox availability by:
-    1. Establishing a connection to the sandbox service
-    2. Executing a test command ("true") to ensure the sandbox can process requests
-    3. Verifying the command completes successfully
-
-    Args:
-        sandbox_config: The configuration dictionary for the sandbox service.
-
-    Returns:
-        True if the sandbox is accessible and can successfully execute commands,
-        False if connection fails, command execution fails, or any error occurs.
-    """
-    LOG.info(f"Attempting to connect to sandbox with config: {sandbox_config}")
-    try:
-        async with sandbox_context(sandbox_config) as sandbox:
-            result, _ = await execute_in_sandbox_with_retries(sandbox, 1, "true", language="shell", timeout=5)
-            if result.get("process_status") != "completed":
-                LOG.warning(f"Sandbox responded but command failed: {result.get('stderr')}")
-                return False
-
-            LOG.info("Sandbox connection successful. Sandbox is available.")
-            return True
-    except (httpx.NetworkError, Exception) as e:
-        LOG.warning(f"Sandbox is unavailable or errored: {e}")
-        return False
 
 
 def _preprocess_and_validate_file(jsonl_file: str, language: str) -> Tuple[List[Dict[str, Any]], str]:
@@ -169,23 +86,6 @@ def _postprocess_results(jsonl_file: str, samples: List[Dict[str, Any]]):
     LOG.info(f"Finished processing {jsonl_file}, results saved.")
 
 
-async def _install_packages_in_sandbox(sandbox: Sandbox, eval_config: LiveCodeBenchEvaluatorConfig) -> bool:
-    """Installs required packages in the provided sandbox."""
-    LOG.info(f"Installing livecodebench with {eval_config.interpreter} in sandbox...")
-    pip_cmd = "pip" if eval_config.interpreter == "python" else "pypy3 -m pip"
-    cmd = f"{pip_cmd} install {LIVECODEBENCH_GIT_URL}"
-
-    result, _ = await execute_in_sandbox_with_retries(
-        sandbox, eval_config.num_retries, cmd, language="shell", timeout=300
-    )
-    if result.get("process_status") != "completed":
-        LOG.warning(f"Failed to install livecodebench: {result.get('stderr', 'Unknown error')}")
-        return False
-
-    LOG.info("Successfully installed livecodebench.")
-    return True
-
-
 def _install_packages_locally(interpreter: str):
     """Installs packages on the local machine."""
     try:
@@ -207,52 +107,7 @@ def _install_packages_locally(interpreter: str):
             raise
 
 
-async def eval_livecodebench_async(eval_config: LiveCodeBenchEvaluatorConfig):
-    """Evaluation running within a sandbox."""
-    async with sandbox_context(eval_config.sandbox) as sandbox:
-        if not await _install_packages_in_sandbox(sandbox, eval_config):
-            raise RuntimeError("Failed to install livecodebench packages in sandbox.")
-
-        jsonl_file = eval_config.input_file
-        LOG.info(f"Processing file: {jsonl_file} in sandbox")
-        try:
-            samples, release_version = _preprocess_and_validate_file(jsonl_file, eval_config.language)
-        except ValueError as e:
-            LOG.error(f"Skipping {jsonl_file} due to pre-processing error: {e}")
-
-        if eval_config.language == "python":
-            release_version = f"release_{release_version}"
-        test_file_arg = repr(eval_config.test_file) if eval_config.test_file else "None"
-        eval_code = textwrap.dedent(f"""
-            from livecodebench.evaluate import evaluate
-            evaluate(
-                custom_output_file='{jsonl_file}',
-                release_version='{release_version}',
-                test_file={test_file_arg},
-                k_list=[1],
-                language='{eval_config.language}',
-                num_process_evaluate={eval_config.num_processes},
-                timeout={eval_config.timeout}
-            )
-        """)
-
-        cmd = f"{eval_config.interpreter} -c {shlex.quote(eval_code)}"
-        output, _ = await execute_in_sandbox_with_retries(
-            sandbox,
-            eval_config.num_retries,
-            cmd,
-            language="shell",
-            timeout=eval_config.timeout * len(samples) + eval_config.timeout_buffer,
-            max_output_characters=100_000,
-        )
-
-        if output.get("process_status") != "completed":
-            LOG.error(f"Evaluation failed for {jsonl_file}. Stderr: {output.get('stderr')}")
-
-        _postprocess_results(jsonl_file, samples)
-
-
-def eval_livecodebench_without_sandbox(eval_config: LiveCodeBenchEvaluatorConfig):
+def _eval_livecodebench_locally(eval_config: LiveCodeBenchEvaluatorConfig):
     """Evaluation running on the local machine."""
     evaluate_fn = _install_packages_locally(eval_config.interpreter)
     if not evaluate_fn:
@@ -285,8 +140,10 @@ def eval_livecodebench(cfg):
     """Main entry point for LiveCodeBench evaluation."""
     eval_config = LiveCodeBenchEvaluatorConfig(_init_nested=True, **cfg)
 
-    if eval_config.language == "python" and eval_config.interpreter not in ["python", "pypy3"]:
-        raise ValueError("Python interpreter must be 'python' or 'pypy3'.")
+    if eval_config.interpreter == "pypy3":
+        raise ValueError(f"interpreter=pypy3 needs the code-execution sandbox. {SANDBOX_REMOVED_MESSAGE}")
+    if eval_config.language == "python" and eval_config.interpreter != "python":
+        raise ValueError("Python interpreter must be 'python'.")
     if eval_config.language == "cpp" and eval_config.interpreter != "python":
         LOG.warning(
             f"For C++ evaluation, the harness must be run with 'python'. "
@@ -294,15 +151,4 @@ def eval_livecodebench(cfg):
         )
         eval_config.interpreter = "python"
 
-    sandbox_is_ready = asyncio.run(is_sandbox_available(eval_config.sandbox))
-    if eval_config.interpreter == "pypy3" and not sandbox_is_ready:
-        raise RuntimeError("The 'pypy3' interpreter requires a running sandbox, but the service was unreachable.")
-
-    if sandbox_is_ready:
-        try:
-            asyncio.run(eval_livecodebench_async(eval_config))
-        except Exception as e:
-            LOG.warning(f"Sandbox evaluation failed: {e}. Falling back to local evaluation.")
-            eval_livecodebench_without_sandbox(eval_config)
-    else:
-        eval_livecodebench_without_sandbox(eval_config)
+    _eval_livecodebench_locally(eval_config)

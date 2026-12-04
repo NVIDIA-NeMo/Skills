@@ -19,6 +19,8 @@ from typing import Callable
 import typer
 from typer.models import ParameterInfo
 
+from nemo_skills.code_execution import SANDBOX_REMOVED_MESSAGE
+
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_enable=False)
 
 DEPRECATION_NOTICE = (
@@ -33,11 +35,37 @@ def print_deprecation_notice():
     typer.secho(DEPRECATION_NOTICE, fg=typer.colors.YELLOW, err=True)
 
 
+# Options that started the code-execution sandbox, which has been removed.
+REMOVED_SANDBOX_OPTIONS = (
+    "with_sandbox",
+    "keep_mounts_for_sandbox",
+    "sandbox_mounts",
+    "sandbox_container",
+    "sandbox_env_overrides",
+)
+
+
+def check_no_sandbox_options(kwargs: dict):
+    """Fails with a pointer to NeMo-Gym if a removed sandbox option is requested.
+
+    Commands accept unknown options and pass them on, so a removed --with_sandbox flag would otherwise
+    reach the underlying script and fail there with an unclear error.
+    """
+    requested = [name for name in REMOVED_SANDBOX_OPTIONS if kwargs.get(name)]
+    ctx = kwargs.get("ctx")
+    for arg in getattr(ctx, "args", None) or []:
+        if arg.startswith("--") and arg[2:].split("=", 1)[0].replace("-", "_") in REMOVED_SANDBOX_OPTIONS:
+            requested.append(arg)
+    if requested:
+        raise ValueError(f"{', '.join(requested)} needs the code-execution sandbox. {SANDBOX_REMOVED_MESSAGE}")
+
+
 def typer_unpacker(f: Callable):
     """from https://github.com/fastapi/typer/issues/279"""
 
     @wraps(f)
     def wrapper(*args, **kwargs):
+        check_no_sandbox_options(kwargs)
         # Get the default function argument that aren't passed in kwargs via the
         # inspect module: https://stackoverflow.com/a/12627202
         missing_default_values = {

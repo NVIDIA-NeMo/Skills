@@ -95,8 +95,6 @@ def test_get_benchmark_args_input_file_should_be_local_path_for_executor_none(tm
         PROMPT_CONFIG="",
         GENERATION_ARGS="",
         EVAL_ARGS="",
-        REQUIRES_SANDBOX=False,
-        KEEP_MOUNTS_FOR_SANDBOX=False,
         GENERATION_MODULE="nemo_skills.inference.generate",
         JUDGE_PIPELINE_ARGS={},
         JUDGE_ARGS="",

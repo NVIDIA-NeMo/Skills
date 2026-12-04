@@ -96,13 +96,19 @@ def test_aaa_prepare_and_eval_all_datasets():
     assert dataset_names, "No datasets found to prepare and evaluate"
 
     judge_datasets = []
+    # these needed the code-execution sandbox, which has been removed: still prepared, but `ns eval` refuses them
+    sandbox_datasets = []
     for dataset in dataset_names:
         dataset_module = import_module(f"nemo_skills.dataset.{dataset}")
         # Check if JUDGE_PIPELINE_ARGS exists (even if empty dict, which is falsy)
         if hasattr(dataset_module, "JUDGE_PIPELINE_ARGS"):
             judge_datasets.append(dataset)
+        if getattr(dataset_module, "REQUIRES_SANDBOX", False):
+            sandbox_datasets.append(dataset)
 
-    non_judge_datasets = [dataset for dataset in dataset_names if dataset not in judge_datasets]
+    non_judge_datasets = [
+        dataset for dataset in dataset_names if dataset not in judge_datasets and dataset not in sandbox_datasets
+    ]
 
     data_dir = Path(f"/tmp/nemo-skills-tests/{model_type}/data")
     docker_rm([str(data_dir)])
@@ -232,51 +238,6 @@ def test_trtllm_eval():
         assert metrics["symbolic_correct"] >= 70
 
     assert metrics["num_entries"] == 10
-
-
-@pytest.mark.gpu
-@pytest.mark.parametrize("server_type", ["trtllm"])
-def test_trtllm_code_execution_eval(server_type):
-    model_path = require_env_var("NEMO_SKILLS_TEST_HF_MODEL")
-    model_type = require_env_var("NEMO_SKILLS_TEST_MODEL_TYPE")
-
-    # we are using the base prompt for Qwen to make it follow few-shots
-    if model_type == "qwen":
-        # tokenizer = "Qwen/Qwen3-1.7B"
-        code_tags = "qwen"
-    else:
-        raise ValueError("Only qwen models are supported in this test")
-
-    output_dir = f"/tmp/nemo-skills-tests/{model_type}/{server_type}-eval"
-    docker_rm([output_dir])
-
-    cmd = (
-        f"ns eval "
-        f"    --cluster test-local --config_dir {Path(__file__).absolute().parent} "
-        f"    --model {model_path} "
-        f"    --server_type {server_type} "
-        f"    --output_dir {output_dir} "
-        f"    --benchmarks gsm8k "
-        f"    --server_gpus 1 "
-        f"    --server_nodes 1 "
-        f"    --with_sandbox "
-        f"    ++stop_phrase='\\n\\n\\n\\n\\n\\n' "
-        f"    --server_args='--backend pytorch' "
-        f"    ++tokenizer=Qwen/Qwen3-1.7B-Base "
-        f"    ++code_tags={code_tags} "
-        f"    ++examples_type=gsm8k_text_with_code "
-        f"    ++max_samples=20 "
-        f"    ++code_execution=True "
-        f"    ++inference.tokens_to_generate=2048 "
-    )
-    subprocess.run(cmd, shell=True, check=True)
-
-    with open(f"{output_dir}/eval-results/gsm8k/metrics.json", "r") as f:
-        metrics = json.load(f)["gsm8k"]["pass@1"]
-    # rough check, since exact accuracy varies depending on gpu type
-    if model_type == "qwen":
-        assert metrics["symbolic_correct"] >= 70
-    assert metrics["num_entries"] == 20
 
 
 @pytest.mark.gpu

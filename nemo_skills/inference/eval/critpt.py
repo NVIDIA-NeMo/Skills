@@ -19,7 +19,6 @@ from typing import List
 
 import hydra
 
-from nemo_skills.code_execution.sandbox import sandbox_params
 from nemo_skills.inference.generate import GenerationTask, GenerationTaskConfig
 from nemo_skills.inference.model import server_params
 from nemo_skills.inference.model.base import EndpointType
@@ -154,7 +153,6 @@ def generate(cfg: CritPtGenerationConfig):
 HELP_MESSAGE = get_help_message(
     CritPtGenerationConfig,
     server_params=server_params(),
-    sandbox_params=sandbox_params(),
 )
 
 

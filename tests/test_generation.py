@@ -180,7 +180,6 @@ def test_server_metadata_from_num_tasks(tmp_path):
         "containers": {
             "vllm": "apitest/vllm",
             "nemo-skills": "apitest/nemo-skills",
-            "sandbox": "apitest/sandbox",
         },
         "executor": "none",
     }
@@ -200,10 +199,8 @@ def test_server_metadata_from_num_tasks(tmp_path):
         generation_params=generation_params,
         cluster_config=cluster_config,
         installation_command=None,
-        with_sandbox=False,
         partition=None,
         account=None,
-        keep_mounts_for_sandbox=False,
         task_name="test-task",
         log_dir="/tmp/logs",
     )

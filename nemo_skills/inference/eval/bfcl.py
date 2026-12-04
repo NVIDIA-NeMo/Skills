@@ -372,7 +372,6 @@ class BFCLGenerationTask(GenerationTask):
         prereqs = sorted(prereqs, key=lambda x: int(x["id"].split("_prereq_")[1].split("-")[0]))
 
         self.wait_for_server()
-        self.wait_for_sandbox()
 
         for p in prereqs:
             _ = asyncio.run(self.process_single_datapoint(p, data))
@@ -548,7 +547,6 @@ class BFCLGenerationTask(GenerationTask):
                     break
 
                 # Obtain the execution results
-                # TODO: Move the execution to sandbox
                 execution_results, _ = execute_multi_turn_func_call(
                     decoded_model_responses,
                     initial_config,

@@ -17,6 +17,7 @@ import importlib
 import inspect
 from typing import Any, Callable, Dict
 
+from nemo_skills.code_execution import SANDBOX_REMOVED_MESSAGE
 from nemo_skills.dataset.utils import locate
 from nemo_skills.evaluation.evaluator.base import BaseEvaluator
 
@@ -37,7 +38,6 @@ _EVALUATOR_MAP_PATHS = {
     "livecodebench": "nemo_skills.evaluation.evaluator.livecodebench:eval_livecodebench",
     "livebench_coding": "nemo_skills.evaluation.evaluator.code:eval_livebench_coding",
     "livecodebench_pro": "nemo_skills.evaluation.evaluator.code:eval_livecodebench_pro",
-    "scicode": "nemo_skills.evaluation.evaluator.scicode:eval_scicode",
     "mrcr": "nemo_skills.evaluation.evaluator.mrcr:eval_mrcr",
     "graphwalks": "nemo_skills.evaluation.evaluator.graphwalks:eval_graphwalks",
     "bigcodebench": "nemo_skills.evaluation.evaluator.code:eval_bigcodebench",
@@ -49,11 +49,6 @@ _EVALUATOR_MAP_PATHS = {
 # Class-based evaluators: eval_type -> "module_path:ClassName"
 _EVALUATOR_CLASS_MAP_PATHS = {
     "math": "nemo_skills.evaluation.evaluator.math:MathEvaluator",
-    "lean4-proof": "nemo_skills.evaluation.evaluator.math:Lean4ProofEvaluator",
-    "code_exec": "nemo_skills.evaluation.evaluator.code:CodeExecEvaluator",
-    "ioi": "nemo_skills.evaluation.evaluator.ioi:IOIEvaluator",
-    "icpc": "nemo_skills.evaluation.evaluator.icpc:ICPCEvaluator",
-    "ccc": "nemo_skills.evaluation.evaluator.ccc:CCCEvaluator",
     "audio": "nemo_skills.evaluation.evaluator.audio:AudioEvaluator",
     "bird": "nemo_skills.evaluation.evaluator.bird:BirdEvaluator",
     "compute-eval": "nemo_skills.evaluation.evaluator.compute_eval:ComputeEvalEvaluator",
@@ -62,6 +57,9 @@ _EVALUATOR_CLASS_MAP_PATHS = {
     "critpt": "nemo_skills.evaluation.evaluator.critpt:CritPtEvaluator",
     "dsbench": "nemo_skills.evaluation.evaluator.dsbench:DSBenchEvaluator",
 }
+
+# Evaluators that ran generated code in the code-execution sandbox, which has been removed.
+REMOVED_SANDBOX_EVAL_TYPES = {"code_exec", "lean4-proof", "ioi", "icpc", "ccc", "scicode"}
 
 # Validation: Ensure no overlap between class and function maps
 _overlap = set(_EVALUATOR_CLASS_MAP_PATHS.keys()).intersection(_EVALUATOR_MAP_PATHS.keys())
@@ -115,6 +113,9 @@ def _resolve_eval_type(eval_type: str):
     Returns (obj, is_class) where is_class is True if obj is a BaseEvaluator subclass.
     Returns (None, False) if eval_type is a plain string not found in either map.
     """
+    if eval_type in REMOVED_SANDBOX_EVAL_TYPES:
+        raise ValueError(f"eval_type={eval_type} needs the code-execution sandbox. {SANDBOX_REMOVED_MESSAGE}")
+
     if "::" in eval_type:
         obj = locate(eval_type)
         is_class = inspect.isclass(obj) and issubclass(obj, BaseEvaluator)

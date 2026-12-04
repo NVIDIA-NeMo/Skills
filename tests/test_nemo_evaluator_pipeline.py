@@ -57,8 +57,6 @@ def _create_base_kwargs(tmp_path, real_evaluator_config, **overrides):
         "mount_paths": None,
         "log_dir": None,
         "exclusive": False,
-        "with_sandbox": False,
-        "keep_mounts_for_sandbox": False,
         "server_type": None,
         "server_model": None,
         "server_gpus": 0,

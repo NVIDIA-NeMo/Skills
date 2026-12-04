@@ -17,7 +17,7 @@ from typing import Dict, List, Optional, Tuple
 
 from nemo_skills.pipeline.utils.generation import get_generation_cmd
 from nemo_skills.pipeline.utils.scripts.base import BaseJobScript
-from nemo_skills.pipeline.utils.scripts.server import SandboxScript, ServerScript
+from nemo_skills.pipeline.utils.scripts.server import ServerScript
 from nemo_skills.pipeline.utils.server import wrap_python_path
 
 
@@ -90,17 +90,12 @@ class EvalClientScript(BaseJobScript):
     server_addresses_prehosted: Optional[List[str]] = None
     model_names: Optional[List[str]] = None
     server_types: Optional[List[str]] = None
-    sandbox: Optional["SandboxScript"] = None
-    with_sandbox: bool = False
 
     log_prefix: str = field(default="main", init=False)
 
     def __post_init__(self):
         def build_cmd() -> Tuple[str, Dict]:
             env_vars: Dict[str, str] = {}
-
-            if self.sandbox:
-                env_vars["NEMO_SKILLS_SANDBOX_PORT"] = str(self.sandbox.port)
 
             server_addresses = None
             if self.servers is not None:

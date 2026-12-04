@@ -18,13 +18,13 @@ import asyncio
 import logging
 from typing import Iterator
 
-from nemo_skills.inference.chat_interface.core import AppConfig, CodeExecStatus, ModelLoader, PromptManager
+from nemo_skills.inference.chat_interface.core import AppConfig, ModelLoader, PromptManager
 
 logger = logging.getLogger(__name__)
 
 
 class ChatService:
-    """Combines LLM, prompt, and (optionally) sandbox into a streaming chat."""
+    """Combines LLM and prompt into a streaming chat."""
 
     def __init__(self, loader: ModelLoader, prompts: PromptManager):
         self._loader = loader
@@ -35,17 +35,15 @@ class ChatService:
         turns: list[dict],
         tokens_to_generate: int,
         temperature: float,
-        status: CodeExecStatus,
         prompt_config_override: str | None = None,
     ) -> Iterator[str]:
         """Yield the bot response incrementally as plain text chunks."""
 
-        use_code = status == CodeExecStatus.ENABLED
-        llm = self._loader.code_llm if use_code else self._loader.generic_llm
+        llm = self._loader.generic_llm
         if llm is None:
             raise RuntimeError("No active LLM available.")
 
-        prompt_obj = self._prompts.get(use_code, prompt_config_override)
+        prompt_obj = self._prompts.get(prompt_config_override)
         prompt_kwargs = {
             "turns": turns,
         }
@@ -56,7 +54,6 @@ class ChatService:
             logger.exception("Prompt filling failed")
             raise RuntimeError(f"Error preparing prompt: {e}") from e
 
-        extra_params = prompt_obj.get_code_execution_args() if use_code else {}
         stream_iter_list = asyncio.run(
             llm.generate_async(
                 prompt=prompt_filled,
@@ -64,7 +61,6 @@ class ChatService:
                 temperature=float(temperature),
                 stream=True,
                 stop_phrases=prompt_obj.stop_phrases or [],
-                **extra_params,
             )
         )
         if not stream_iter_list:
@@ -84,8 +80,4 @@ class AppContext:
 
         self.chat = ChatService(self.loader, self.prompts)
 
-        # Load only the models required by the declared capabilities.
-        if self.cfg.supported_modes in ("cot", "both"):
-            self.loader.load_generic()
-        if self.cfg.supported_modes in ("tir", "both"):
-            self.loader.load_code_and_sandbox()
+        self.loader.load_generic()

@@ -13,3 +13,9 @@
 # limitations under the License.
 
 from nemo_skills.code_execution.utils import extract_code_output, extract_code_to_execute, format_code_output
+
+SANDBOX_REMOVED_MESSAGE = (
+    "The NeMo-Skills code-execution sandbox has been removed, and NeMo-Skills is deprecated and will be archived "
+    "soon. Use NeMo-Gym for code execution, the Python tool, Lean4 proofs and benchmarks that run generated code "
+    "(such as ioi, icpc, ccc, scicode, minif2f): https://github.com/NVIDIA-NeMo/Gym"
+)

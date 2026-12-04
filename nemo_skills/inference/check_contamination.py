@@ -59,13 +59,6 @@ class CheckContaminationConfig(GenerationTaskConfig):
     # Number of similar items to check. If not provided, will use the number of similar items in the first data point.
     top_k: int | None = None
 
-    def _get_disallowed_params(self):
-        """Returns a list of parameters with their default values to check that they are not changed from the defaults"""
-        return [
-            ("code_execution", False),
-            ("sandbox", {}),
-        ]
-
 
 cs = hydra.core.config_store.ConfigStore.instance()
 cs.store(name="base_check_contamination_config", node=CheckContaminationConfig)

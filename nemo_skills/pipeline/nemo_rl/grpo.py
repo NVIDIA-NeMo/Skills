@@ -337,15 +337,9 @@ def grpo_nemo_rl(
         None, help="Override training config YAML; defaults to the upstream container config for nano-v3"
     ),
     container: str = typer.Option(None, help="Override container image for NeMo-RL training/conversion jobs"),
-    with_sandbox: bool = typer.Option(False, help="If True, will start a sandbox container alongside this job"),
-    sandbox_container: str = typer.Option(None, help="Override container image for the sandbox sidecar"),
     ray_template: str = typer.Option(
         None,
         help="Override the Ray template for training tasks. Can be a template name or a local .j2 path. Only applies to slurm-based jobs; local executor ignores it.",
-    ),
-    sandbox_mounts: List[str] = typer.Option(
-        None,
-        help="Mounts to pass only to the sandbox container. Supports src:dst[:ro|rw].",
     ),
     config_dir: str = typer.Option(None, help="Can customize where we search for cluster configs"),
     log_dir: str = typer.Option(
@@ -366,7 +360,7 @@ def grpo_nemo_rl(
     ),
     installation_command: str | None = typer.Option(
         None,
-        help="An installation command to run before main job. Only affects main task (not server or sandbox). "
+        help="An installation command to run before main job. Only affects main task (not server). "
         "You can use an arbitrary command here and we will run it on a single rank for each node. "
         "E.g. 'pip install my_package'",
     ),
@@ -518,9 +512,6 @@ def grpo_nemo_rl(
                     task_dependencies=[prev_task] if prev_task is not None else None,
                     sbatch_kwargs=sbatch_kwargs,
                     heterogeneous=True if server_config is not None else False,
-                    with_sandbox=with_sandbox,
-                    sandbox_container=sandbox_container,
-                    sandbox_mounts=sandbox_mounts,
                     with_ray=True,
                     installation_command=installation_command,
                     skip_hf_home_check=skip_hf_home_check,

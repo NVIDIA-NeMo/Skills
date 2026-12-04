@@ -14,9 +14,8 @@
 
 """Tavily MCP and direct tools.
 
-The direct tools mirror the ``PythonTool`` -> ``DirectPythonTool`` split:
-they implement the Tool abstraction directly and call Tavily over HTTP without
-spawning an MCP server/client pair.
+The direct tools implement the Tool abstraction directly and call Tavily over
+HTTP without spawning an MCP server/client pair.
 
 Usage:
     ++tool_modules=[nemo_skills.mcp.servers.tavily_search_tool::DirectTavilySearchTool]

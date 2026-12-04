@@ -37,7 +37,7 @@ class BaseJobScript(run.Script):
             When False (default), the script runs on 1 node regardless of group config.
             When True, the script spans all nodes specified in the group's num_nodes.
             This is important for multi-node setups with --overlap where the server
-            needs multiple nodes but client/sandbox should run on the master node only.
+            needs multiple nodes but the client should run on the master node only.
         num_tasks_override: Override the group's num_tasks for this specific script.
             When set, this script's srun will use this value for --ntasks-per-node
             instead of the group's HardwareConfig.num_tasks. Useful when multiple

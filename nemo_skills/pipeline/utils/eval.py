@@ -18,9 +18,9 @@ import os
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict
 
 import nemo_skills.pipeline.utils as pipeline_utils
+from nemo_skills.code_execution import SANDBOX_REMOVED_MESSAGE
 from nemo_skills.dataset.utils import get_dataset_name, import_from_path
 from nemo_skills.inference import GENERATION_MODULE_MAP
 from nemo_skills.inference.generate import GenerationTask
@@ -37,8 +37,6 @@ class BenchmarkArgs:
     generation_args: str
     judge_args: str
     judge_pipeline_args: dict
-    requires_sandbox: bool
-    keep_mounts_for_sandbox: bool
     generation_module: str
     num_samples: int
     num_chunks: int | None
@@ -48,8 +46,6 @@ class BenchmarkArgs:
     score_module: str | None = None
     job_ids: list[int] = field(default_factory=list)
     remaining_jobs: list[dict] = field(default_factory=list)
-    # Per-benchmark sandbox environment overrides in KEY=VALUE form
-    sandbox_env_overrides: list[str] = field(default_factory=list)
 
     @property
     def requires_judge(self):
@@ -73,7 +69,6 @@ class EvalGenerationUnit:
     script: str
     requirements: list[str] | None
     wandb_parameters: dict | None
-    with_sandbox: bool
 
 
 def get_arg_from_module_or_dict(module, arg_name, default_value=None, override_dict=None):
@@ -100,6 +95,10 @@ def get_benchmark_args_from_module(
     local_data_path=None,
     data_dir=None,
 ):
+    # benchmarks that ran generated code in the removed code-execution sandbox stop here, before any data checks
+    if get_arg_from_module_or_dict(benchmark_module, "REQUIRES_SANDBOX", False, override_dict):
+        raise ValueError(f"Benchmark {benchmark} needs the code-execution sandbox. {SANDBOX_REMOVED_MESSAGE}")
+
     if split is None:
         split = get_arg_from_module_or_dict(benchmark_module, "EVAL_SPLIT", "test", override_dict)
 
@@ -155,14 +154,6 @@ def get_benchmark_args_from_module(
     if eval_args:
         generation_args = f"{eval_args} {generation_args}"
     generation_args += f" ++eval_config.split={split} "
-    requires_sandbox = get_arg_from_module_or_dict(benchmark_module, "REQUIRES_SANDBOX", False, override_dict)
-    keep_mounts_for_sandbox = get_arg_from_module_or_dict(
-        benchmark_module, "KEEP_MOUNTS_FOR_SANDBOX", False, override_dict
-    )
-
-    # Collect any benchmark-specific environment variables
-    env_vars_from_module = getattr(benchmark_module, "SANDBOX_ENV_VARS", [])
-    sandbox_env_overrides = list(env_vars_from_module) if env_vars_from_module else []
 
     generation_module = get_arg_from_module_or_dict(
         benchmark_module, "GENERATION_MODULE", "nemo_skills.inference.generate", override_dict
@@ -202,15 +193,12 @@ def get_benchmark_args_from_module(
         generation_args=generation_args,
         judge_args=judge_args,
         judge_pipeline_args=judge_pipeline_args,
-        requires_sandbox=requires_sandbox,
-        keep_mounts_for_sandbox=keep_mounts_for_sandbox,
         generation_module=generation_module,
         num_samples=num_samples,
         num_chunks=num_chunks,
         eval_subfolder=eval_subfolder,
         benchmark_group=benchmark_group,
         metrics_type=metrics_type,
-        sandbox_env_overrides=sandbox_env_overrides,
     )
 
 
@@ -307,8 +295,6 @@ def prepare_eval_commands(
     extra_arguments,
     data_dir,
     exclusive,
-    with_sandbox,
-    keep_mounts_for_sandbox,
     wandb_parameters,
     eval_requires_judge,
     generation_type=None,
@@ -324,8 +310,7 @@ def prepare_eval_commands(
 
     Returns:
         benchmarks_dict: Mapping benchmark name -> BenchmarkArgs (includes job_ids, remaining_jobs, etc.)
-        job_batches: List of tuples:
-            (job_units, job_benchmarks, job_needs_sandbox, job_needs_sandbox_to_keep_mounts, job_sandbox_env_overrides)
+        job_batches: List of (job_units, job_benchmarks) tuples
     """
     if generation_type is not None:
         if generation_module is not None:
@@ -370,16 +355,6 @@ def prepare_eval_commands(
                         benchmark_or_group,
                     )
                 benchmarks_dict[benchmark].num_samples = rs_num
-
-            if benchmark_args.requires_sandbox and not with_sandbox:
-                LOG.warning("Found benchmark (%s) which requires sandbox, enabled sandbox for it.", benchmark)
-
-            if (
-                benchmark_args.requires_sandbox
-                and benchmark_args.keep_mounts_for_sandbox
-                and not keep_mounts_for_sandbox
-            ):
-                LOG.warning("Found benchmark (%s) which requires sandbox to keep mounts, enabling it.", benchmark)
 
     total_evals = 0
     for benchmark, benchmark_args in benchmarks_dict.items():
@@ -487,41 +462,11 @@ def prepare_eval_commands(
                         requirements=requirements,
                         # only logging for the first seed
                         wandb_parameters=wandb_parameters if seed_idx == 0 else None,
-                        with_sandbox=benchmark_args.requires_sandbox or with_sandbox,
                     )
                 )
 
                 if cur_eval == total_evals - 1 or cur_job_idx != eval_to_job_map[cur_eval + 1]:
-                    job_needs_sandbox = any(benchmarks_dict[b].requires_sandbox for b in job_benchmarks)
-                    job_needs_sandbox_to_keep_mounts = any(
-                        benchmarks_dict[b].keep_mounts_for_sandbox for b in job_benchmarks
-                    )
-
-                    ordered_benchmarks = [b for b in benchmarks_dict.keys() if b in job_benchmarks]
-                    env_map: Dict[str, str] = {}
-                    env_source: Dict[str, str] = {}
-                    for b in ordered_benchmarks:
-                        for override in benchmarks_dict[b].sandbox_env_overrides:
-                            key, value = override.split("=", 1)
-                            if key in env_map and env_map[key] != value:
-                                raise ValueError(
-                                    f"Conflicting sandbox environment overrides for key '{key}': "
-                                    f"'{env_map[key]}' (from {env_source[key]}) vs '{value}' (from {b}). "
-                                    "Please submit the benchmarks as separate jobs or increase num_jobs so they do not share a job."
-                                )
-                            env_map[key] = value
-                            env_source[key] = b
-                    job_sandbox_env_overrides = [f"{k}={v}" for k, v in env_map.items()]
-
-                    job_batches.append(
-                        (
-                            job_units,
-                            job_benchmarks,
-                            job_needs_sandbox,
-                            job_needs_sandbox_to_keep_mounts,
-                            job_sandbox_env_overrides,
-                        )
-                    )
+                    job_batches.append((job_units, job_benchmarks))
                     for job_benchmark in job_benchmarks:
                         benchmarks_dict[job_benchmark].job_ids.append(cur_job_idx)
                     cur_job_idx += 1

@@ -28,11 +28,10 @@ REASONING_TASKS = [
     "gpqa",
     "mmlu-pro",
     "livecodebench",
-    "scicode",
     "hle",
 ]
 
-REASONING_BENCHMARKS_SCIENCE_HLE = {"scicode", "hle"}
+REASONING_BENCHMARKS_SCIENCE_HLE = {"hle"}
 
 REASONING_REQUIRED_FIELDS = {
     "math-500": ["symbolic_correct"],
@@ -41,7 +40,6 @@ REASONING_REQUIRED_FIELDS = {
     "gpqa": ["symbolic_correct"],
     "mmlu-pro": ["symbolic_correct"],
     "livecodebench": ["accuracy"],
-    "scicode": ["problem_accuracy", "subtask_accuracy"],
     "hle": ["judge_correct"],
 }
 
@@ -53,10 +51,6 @@ REASONING_METRIC_RANGES = {
         "gpqa": (72.0, 77.0),
         "mmlu-pro": (80.0, 83.0),
         "livecodebench": (69.0, 74.0),
-        "scicode": {
-            "problem_accuracy": (11.0, 16.0),
-            "subtask_accuracy": (35.0, 40.0),
-        },
         "hle": {
             "judge_correct": (5.0, 10.0),
         },
@@ -68,10 +62,6 @@ REASONING_METRIC_RANGES = {
         "gpqa": (49.0, 56.0),
         "mmlu-pro": (68.0, 71.0),
         "livecodebench": (26.0, 32.5),
-        "scicode": {
-            "problem_accuracy": (5.0, 10.0),
-            "subtask_accuracy": (20.0, 28.0),
-        },
         "hle": {
             "judge_correct": (1.5, 6.5),
         },
@@ -156,7 +146,7 @@ def check_reasoning(eval_dir: str, mode: str):
     for bench in REASONING_TASKS:
         f = os.path.join(eval_dir, "eval-results", bench, "metrics.json")
         data = load_json(f)
-        if bench in {"math-500", "aime24", "aime25", "gpqa", "livecodebench", "scicode"}:
+        if bench in {"math-500", "aime24", "aime25", "gpqa", "livecodebench"}:
             result_block = data[bench]["pass@1[avg-of-4]"]
         elif bench in {"mmlu-pro", "hle"}:
             result_block = data[bench]["pass@1"]
