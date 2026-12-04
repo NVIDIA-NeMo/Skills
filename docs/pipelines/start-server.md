@@ -18,9 +18,6 @@ ns start_server \
 
 Now, the model server is available at `localhost:5000` by default. Note that you can also use `Qwen/Qwen3-4B-Thinking-2507` directly as the model name if you don't have it pre-downloaded.
 
-To launch a sandbox server in parallel, provide the `--with_sandbox` argument, which will be
-available at `localhost:6000` by default.
-
 ## Remote Server
 
 It is also possible to remotely start the server on a slurm cluster and access it locally.
@@ -40,7 +37,6 @@ ns start_server \
 ```
 
 Once the server is launched, it is available at `localhost:5000` by default.
-Similarly, in case `--with_sandbox` is set, it is available at `localhost:6000` by default.
 
 !!! tip
 
@@ -55,12 +51,10 @@ ns start_server ... --server_tunnel_port=9999
 ```
 will make the model server available at `localhost:9999`.
 
-Similarly, the local port for the sandbox server can be changed using `--sandbox_tunnel_port` argument.
-
 !!! tip
 
     To avoid port conflicts on the remote hosts in case of partial node jobs (i.e. requesting fewer GPUs than total available on the node) where other jobs may be running, use `--get_random_port` to randomly assign ports to launched server. Using this argument does not change the default tunnel ports exposed locally, and the server will still be
-    accessible at `localhost:5000` by default (and sandbox at `localhost:6000` by default).
+    accessible at `localhost:5000` by default.
 
 ## Using the Server
 

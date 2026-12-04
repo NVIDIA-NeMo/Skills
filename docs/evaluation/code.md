@@ -390,7 +390,13 @@ The benchmark reports:
 
 ### IOI
 
-We currently support IOI24 and are working to support IOI25 for evaluation. The original data for IOI24 can be seen [here](https://huggingface.co/datasets/open-r1/ioi).
+!!! warning "IOI evaluation has moved to NeMo-Gym"
+
+    IOI evaluation ran generated solutions in the code-execution sandbox, which has been removed from NeMo-Skills.
+    `ns prepare_data ioi` still works, but `ns eval` stops with an error for this benchmark.
+    Please run it in [NeMo-Gym](https://github.com/NVIDIA-NeMo/Gym).
+
+The original data for IOI24 can be seen [here](https://huggingface.co/datasets/open-r1/ioi).
 
 #### Data Preparation
 
@@ -398,44 +404,6 @@ First, prepare the dataset by running the `ns prepare_data` command. The argumen
 
 ```
 ns prepare_data ioi
-```
-
-#### Running the Evaluation
-
-Once the data is prepared, you can run the evaluation. Replace `<...>` placeholders with your cluster and directory paths.
-Note you have to provide the path to the metadata test file generated from preparing the data. To follow IOI submission rules, we generate 50 solutions per sub-task.
-
-This command runs an evaluation of [OpenReasoning-Nemotron-32B](https://huggingface.co/nvidia/OpenReasoning-Nemotron-32B) on a Slurm cluster.
-
-
-```
-ns eval \
-    --cluster=<CLUSTER_NAME> \
-    --model=nvidia/OpenReasoning-Nemotron-32B \
-    --server_type=vllm \
-    --server_args="--async-scheduling" \
-    --server_nodes=1 \
-    --server_gpus=8 \
-    --benchmarks=ioi24:50 \
-    --with_sandbox \
-    --split=ioi24 \
-    --data_dir=<DATA_DIR> \
-    --output_dir=<OUTPUT_DIR> \
-    --eval_subfolder=eval-results/ioi24/ \ # set the folder if you want to differentiate subsets.
-    --extra_eval_args="++eval_config.test_file=<PATH_TO_METADATA_TEST_DIR>/ioi24_metadata.json" \
-    ++inference.temperature=0.6 \
-    ++inference.top_p=0.95 \
-    ++inference.tokens_to_generate=65536
-```
-
-##### Verifying Results
-
-After all jobs are complete, you can check the results in `<OUTPUT_DIR>/eval-results/ioi24/ioi/metrics.json`. You can also take a look at `<OUTPUT_DIR>/eval-results/ioi24/ioi/summarized-results/main_*`. They should look something like this:
-
-```
------------------------------------- ioi24 -------------------------------------
-evaluation_mode | num_entries | avg_tokens | gen_seconds | correct | total_score
-pass@50          | 39          | 52225      | 99630       | 23.08%  | 500
 ```
 
 ### livecodebench
@@ -449,13 +417,6 @@ First, prepare the dataset by running the `ns prepare_data` command. The argumen
 
 ```
 ns prepare_data livecodebench --release_version v6 --start_date 2024-08 --end_date 2025-05
-```
-
-##### For Pypy3 Evaluation:
-If you plan to evaluate using the Pypy3 interpreter, you must add the `--keep_all_columns` flag during data preparation. This will download a larger dataset (~1.9GB) containing the necessary test cases. So, we recommend downloading the dataset into a Slurm cluster location.
-
-```
-ns prepare_data livecodebench --release_version v6 --start_date 2024-08 --end_date 2025-05 --keep_all_columns --cluster=<CLUSTER_NAME> --data_dir=<DATA_DIR>
 ```
 
 #### Running the Evaluation
@@ -485,12 +446,8 @@ ns eval \
     ++inference.tokens_to_generate=65536
 ```
 
-##### Pypy3 Evaluation
-
-To run with the Pypy3 interpreter, we need to use sandbox. Therefore, pass these flags `--with_sandbox --keep_mounts_for_sandbox` and also add the following arguments
-```
-++eval_config.interpreter=pypy3 ++eval_config.test_file=<DATA_DIR>/livecodebench/test_v6_2408_2505.jsonl
-```
+Evaluation with the Pypy3 interpreter needed the code-execution sandbox, which has been removed:
+`++eval_config.interpreter=pypy3` now stops with an error. Please use [NeMo-Gym](https://github.com/NVIDIA-NeMo/Gym) for it.
 
 ##### Verifying Results
 

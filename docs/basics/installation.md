@@ -41,7 +41,7 @@ The current `tools` package is a Phase 1 split: it reuses the existing MCP/runti
 
 | Extra | Requirements file | What it provides |
 |-------|-------------------|------------------|
-| `tools` | `tools/requirements.txt` | Tool runtime: `ToolManager`, built-in MCP/direct tools, and sandbox-backed `DirectPythonTool`. No model-client dependencies such as LiteLLM/OpenAI. |
+| `tools` | `tools/requirements.txt` | Tool runtime: `ToolManager` and built-in MCP/direct tools. No model-client dependencies such as LiteLLM/OpenAI. |
 | `core` | `core/requirements.txt` | Agent runtime: inference, evaluation, tool calling (MCP), prompt formatting, math/code grading. No cluster orchestration. |
 | `pipeline` | `requirements/pipeline.txt` | CLI (`ns` command), cluster management, experiment tracking (`nemo_run`, `typer`, `wandb`). |
 | `dev` | `requirements/common-tests.txt`, `requirements/common-dev.txt` | Development and testing tools (`pytest`, `ruff`, `pre-commit`). |

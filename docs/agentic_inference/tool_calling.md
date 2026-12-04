@@ -37,9 +37,14 @@ The tool calling system in NeMo-Skills is built on the [Model Context Protocol (
 
 NeMo-Skills comes with several pre-built tools that you can use immediately.
 
-### PythonTool
+!!! note "The Python tool has been removed"
 
-Executes Python code in a stateful Jupyter notebook environment.
+    `PythonTool` and `DirectPythonTool` ran model-generated code in the code-execution sandbox, which has been
+    removed from NeMo-Skills. Please use [NeMo-Gym](https://github.com/NVIDIA-NeMo/Gym) for code execution.
+
+### ArxivSearchTool
+
+Searches arXiv and fetches paper metadata and abstracts. It needs no API key.
 
 **Command line usage:**
 
@@ -52,8 +57,7 @@ ns generate \
   --server_type vllm \
   --server_gpus 1 \
   --server_args '--enable-auto-tool-choice --tool-call-parser hermes' \
-  --with_sandbox true \
-  ++tool_modules=[nemo_skills.mcp.servers.python_tool.PythonTool] \
+  ++tool_modules=[nemo_skills.mcp.servers.web.arxiv_tool.ArxivSearchTool] \
   ++inference.tokens_to_generate=8192 \
   ++inference.temperature=0.6
 
@@ -66,7 +70,7 @@ from nemo_skills.pipeline.cli import generate, wrap_arguments
 
 generate(
     ctx=wrap_arguments(
-        "++tool_modules=[nemo_skills.mcp.servers.python_tool.PythonTool] "
+        "++tool_modules=[nemo_skills.mcp.servers.web.arxiv_tool.ArxivSearchTool] "
         "++inference.tokens_to_generate=8192 "
         "++inference.temperature=0.6"
     ),
@@ -77,7 +81,6 @@ generate(
     server_args='--enable-auto-tool-choice --tool-call-parser hermes',
     input_file='data.jsonl',
     output_dir='outputs',
-    with_sandbox=True,  # Required for PythonTool
 )
 ```
 
@@ -86,7 +89,7 @@ generate(
 You can use multiple tools simultaneously:
 
 ```bash
-++tool_modules=[nemo_skills.mcp.servers.python_tool.PythonTool,nemo_skills.mcp.servers.exa_tool.ExaTool]
+++tool_modules=[nemo_skills.mcp.servers.web.arxiv_tool.ArxivSearchTool,nemo_skills.mcp.servers.exa_tool.ExaTool]
 ```
 
 ## Creating Custom Tools
@@ -105,22 +108,14 @@ Let's create a simple calculator tool that performs basic arithmetic operations.
 Create `calculator_server.py`:
 
 ```python
-"""MCP server that implements calculator functionality using sandbox execution."""
-import argparse
+"""MCP server that implements calculator functionality."""
 from dataclasses import dataclass
 from typing import Annotated
 
 from mcp.server.fastmcp import FastMCP
-from omegaconf import OmegaConf
 from pydantic import Field
 
-from nemo_skills.code_execution.sandbox import get_sandbox
-from nemo_skills.mcp.utils import add_config_args, load_mcp_config
-
 mcp = FastMCP(name="calculator_tool")
-
-# Initialized from config in main()
-sandbox = None
 
 
 @dataclass
@@ -129,7 +124,7 @@ class CalculationResult:
     error: str | None = None
 
 
-@mcp.tool(description="Perform mathematical calculations using Python")
+@mcp.tool(description="Perform basic arithmetic on two numbers")
 async def calculate(
     operation: Annotated[
         str,
@@ -139,74 +134,31 @@ async def calculate(
     y: Annotated[float, Field(description="Second number")],
     precision: Annotated[int, Field(description="Decimal precision")] = 2,
 ) -> CalculationResult:
-    """Execute calculation in isolated sandbox environment."""
-
-    # Map operation to Python operator
-    op_symbols = {
-        'add': '+',
-        'subtract': '-',
-        'multiply': '*',
-        'divide': '/',
+    """Compute the operation on the two numbers."""
+    operations = {
+        'add': lambda a, b: a + b,
+        'subtract': lambda a, b: a - b,
+        'multiply': lambda a, b: a * b,
+        'divide': lambda a, b: a / b,
     }
 
-    if operation not in op_symbols:
+    if operation not in operations:
         return CalculationResult(error=f"Unknown operation: {operation}")
 
-    # Generate Python code to execute in sandbox
-    code = f"""
-result = {x} {op_symbols[operation]} {y}
-result = round(result, {precision})
-print(f"{x} {operation} {y} = {{result}}")
-"""
-
     try:
-        # Execute in sandbox
-        output_dict, session_id = await sandbox.execute_code(
-            code,
-            language="python",
-            timeout=5.0,
-        )
-
-        if output_dict["process_status"] == "success":
-            output = output_dict["stdout"].strip()
-            return CalculationResult(result=output)
-        else:
-            error_msg = output_dict.get("stderr", "Execution failed")
-            return CalculationResult(error=error_msg)
-
-    except Exception as e:
-        return CalculationResult(error=f"Execution error: {str(e)}")
+        result = round(operations[operation](x, y), precision)
+    except ZeroDivisionError:
+        return CalculationResult(error="Division by zero")
+    return CalculationResult(result=f"{x} {operation} {y} = {result}")
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Calculator MCP server")
-    add_config_args(parser)
-    args = parser.parse_args()
-
-    # Load sandbox configuration
-    try:
-        cfg = load_mcp_config(
-            config=args.config,
-            config_dir=args.config_dir,
-            config_name=args.config_name,
-        )
-    except ValueError as e:
-        # Fall back to default local sandbox
-        cfg = OmegaConf.create({"sandbox": {"sandbox_type": "local"}})
-
-    global sandbox
-    sandbox_cfg = OmegaConf.to_container(cfg.sandbox, resolve=True)
-    sandbox = get_sandbox(**sandbox_cfg)
-
     mcp.run(transport="stdio")
 
 
 if __name__ == "__main__":
     main()
 ```
-
-!!!note
-    This example uses the NeMo-Skills sandbox for isolated code execution, similar to `PythonTool`. The sandbox provides security and isolation, making it suitable for executing untrusted or dynamic code.
 
 #### Step 2: Create the Tool Class
 
@@ -308,7 +260,7 @@ Tool overrides allow you to customize tool behavior without modifying code:
 
 # Multiple overrides
 ++tool_overrides.CalculatorTool.default_precision=4 \
-++tool_overrides.PythonTool.exec_timeout_s=30
+++tool_overrides.ArxivSearchTool.max_results=5
 ```
 
 ### Hiding Arguments
@@ -335,11 +287,11 @@ from nemo_skills.pipeline.cli import generate, wrap_arguments
 generate(
     ctx=wrap_arguments(
         "++tool_modules=["
-        "nemo_skills.mcp.servers.python_tool.PythonTool,"
+        "nemo_skills.mcp.servers.web.arxiv_tool.ArxivSearchTool,"
         "/path/to/calculator_tool.py::CalculatorTool,"
         "nemo_skills.mcp.servers.exa_tool.ExaTool"
         "] "
-        "++tool_overrides.PythonTool.exec_timeout_s=30 "
+        "++tool_overrides.ArxivSearchTool.max_results=5 "
         "++tool_overrides.CalculatorTool.default_precision=4"
     ),
     cluster='local',
@@ -349,7 +301,6 @@ generate(
     server_args='--enable-auto-tool-choice --tool-call-parser hermes',
     input_file='data.jsonl',
     output_dir='outputs',
-    with_sandbox=True,
 )
 ```
 
@@ -369,7 +320,6 @@ For vLLM, you may need to specify tool calling arguments:
 
 ### Built-in Tools
 
-- [`nemo_skills.mcp.servers.python_tool.PythonTool`](https://github.com/NVIDIA-NeMo/Skills/tree/main/nemo_skills/mcp/servers/python_tool.py) - Python code execution
 - [`nemo_skills.mcp.servers.web.arxiv_tool.ArxivSearchTool`](https://github.com/NVIDIA-NeMo/Skills/tree/main/nemo_skills/mcp/servers/web/arxiv_tool.py) - ArXiv paper search and retrieval (no API key required)
 - [`nemo_skills.mcp.servers.exa_tool.ExaTool`](https://github.com/NVIDIA-NeMo/Skills/tree/main/nemo_skills/mcp/servers/exa_tool.py) - Web search via Exa API
 - [`nemo_skills.mcp.servers.chemistry.periodictable_tool.PeriodictableTool`](https://github.com/NVIDIA-NeMo/Skills/tree/main/nemo_skills/mcp/servers/chemistry/periodictable_tool.py) - Direct element, isotope, and neutron scattering lookup via periodictable (requires `periodictable`)

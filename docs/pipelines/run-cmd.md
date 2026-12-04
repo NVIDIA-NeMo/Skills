@@ -16,7 +16,7 @@ ns run_cmd --cluster=local cd /nemo_run/code/ && pip install -e .
 
 There are many more examples of how to use `run_cmd` throughout our documentation.
 
-## LLM Server and Sandbox Server
+## LLM Server
 
 While we can run arbitrary commands with the default `run_cmd` script, we also provide the ability to
 run a LLM server with the `--model` argument and a few extra arguments for the server config. These arguments
@@ -49,13 +49,7 @@ response = client.chat.completions.create(
 print(response.choices[0].message.content)
 ```
 
-Then we can run the server and the inference code in a single command as below. The --with_sandbox argument starts the
-code execution server that can be used to run arbitrary code in a sandboxed environment and is added here just as a
-demonstration. While the current example does not use it, this can be useful to execute code or to run code that
-requires a specific environment in a container.
-
-**Note**: While the container is a little more secure than running code directly on the host, it is still not a fully
-secure sandbox and should not be used to run untrusted code.
+Then we can run the server and the inference code in a single command as below.
 
 ```bash
 ns run_cmd \
@@ -63,8 +57,7 @@ ns run_cmd \
     --model=Qwen/Qwen3-1.7B \
     --server_type=vllm \
     --server_gpus=1 \
-    --with_sandbox \
     "cd /nemo_run/code/ && python inference.py"
 ```
 
-This will launch the LLM inference server, the sandbox server and then run the inference code.
+This will launch the LLM inference server and then run the inference code.

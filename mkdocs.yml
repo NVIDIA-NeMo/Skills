@@ -13,6 +13,8 @@ plugins:
         'openmathinstruct2/index.md': 'releases/openmathinstruct2/index.md'
         'openmathreasoning1/index.md': 'releases/openmathreasoning/index.md'
         'openmathreasoning1/dataset.md': 'releases/openmathreasoning/dataset.md'
+        # the code-execution sandbox has been removed; old links land on the notice
+        'basics/sandbox.md': 'index.md'
 theme:
   name: material
   custom_dir: overrides
@@ -63,7 +65,6 @@ nav:
     - Prompt format: basics/prompt-format.md
     - Inference: basics/inference.md
     - Chat Interface: basics/chat_interface.md
-    - Sandbox for code execution: basics/sandbox.md
   - Pipelines:
     - pipelines/index.md
     - Generation: pipelines/generation.md
