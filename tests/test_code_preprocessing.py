@@ -69,3 +69,13 @@ def test_preprocess_code_generic_fence_cpp():
 )
 def test_preprocess_code_incomplete_generation_is_empty(generation):
     assert _extract(generation) == ""
+
+
+def test_preprocess_code_keeps_content_whitespace_without_strip():
+    # human-eval-infilling strips exactly one leading newline (the one ending the fence line)
+    generation = '```python\n\n    return """\n"""\n```'
+    completion = preprocess_code({"generation": generation}, strip_whitespace=False)["completion"]
+    assert completion == '\n\n    return """\n"""\n'
+    generation = '```py\n\n    return """\n"""\n```'
+    completion = preprocess_code({"generation": generation}, strip_whitespace=False)["completion"]
+    assert completion == '\n\n    return """\n"""\n'

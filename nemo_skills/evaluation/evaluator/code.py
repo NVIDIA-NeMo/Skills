@@ -148,9 +148,10 @@ def preprocess_code(generation_dict: dict, language: str = "python", strip_white
             start_index = completion.rfind(generic_fence, 0, start_index)
 
     if start_index != -1:
-        # Move past the opening fence and its info string (e.g. ```py, ```python3, ```c++)
+        # Move past the opening fence and its info string (e.g. ```py, ```python3, ```c++),
+        # keeping the newline that ends the fence line as before
         content_start = completion.find("\n", start_index)
-        completion = completion[content_start + 1 :] if content_start != -1 else ""
+        completion = completion[content_start:] if content_start != -1 else ""
 
         # Check for closing fence
         end_index = completion.find(generic_fence)
