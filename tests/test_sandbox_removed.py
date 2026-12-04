@@ -76,6 +76,39 @@ def test_other_arguments_pass(arguments):
     check_no_sandbox_options({"ctx": wrap_arguments(arguments), "with_sandbox": False})
 
 
+def test_switched_off_sandbox_options_are_dropped():
+    """Existing configs that pass with_sandbox=False (or similar) keep working."""
+    kwargs = {
+        "ctx": wrap_arguments("echo hi"),
+        "with_sandbox": False,
+        "keep_mounts_for_sandbox": False,
+        "sandbox_mounts": None,
+        "sandbox_container": "",
+        "sandbox_env_overrides": [],
+        "expname": "test",
+    }
+    check_no_sandbox_options(kwargs)
+    assert set(kwargs) == {"ctx", "expname"}
+
+
+@pytest.mark.parametrize("command", [generate, eval, run_cmd])
+def test_command_accepts_with_sandbox_false(command):
+    """with_sandbox=False reaches no command signature; the call goes on and fails later on the missing arguments."""
+    with pytest.raises(Exception) as exc:
+        command(with_sandbox=False, keep_mounts_for_sandbox=False)
+    assert "needs the code-execution sandbox" not in str(exc.value)
+    assert "unexpected keyword argument" not in str(exc.value)
+
+
+def test_start_server_with_sandbox_false_reaches_command(monkeypatch):
+    def stop(**kwargs):
+        raise RuntimeError("reached launch_server")
+
+    monkeypatch.setattr("nemo_skills.pipeline.start_server.launch_server", stop)
+    with pytest.raises(RuntimeError, match="reached launch_server"):
+        start_server(model="m", server_type="vllm", server_gpus=1, with_sandbox=False)
+
+
 @pytest.mark.parametrize(
     "cli_args",
     [

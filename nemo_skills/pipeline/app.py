@@ -50,6 +50,8 @@ def check_no_sandbox_options(kwargs: dict):
 
     Commands accept unknown options and pass them on, so a removed --with_sandbox flag would otherwise
     reach the underlying script and fail there with an unclear error.
+    Removed options that are passed but switched off (e.g. with_sandbox=False from an existing config)
+    are dropped from kwargs, so those callers keep working.
     """
     requested = [name for name in REMOVED_SANDBOX_OPTIONS if kwargs.get(name)]
     ctx = kwargs.get("ctx")
@@ -58,6 +60,8 @@ def check_no_sandbox_options(kwargs: dict):
             requested.append(arg)
     if requested:
         raise ValueError(f"{', '.join(requested)} needs the code-execution sandbox. {SANDBOX_REMOVED_MESSAGE}")
+    for name in REMOVED_SANDBOX_OPTIONS:
+        kwargs.pop(name, None)
 
 
 def typer_unpacker(f: Callable):
